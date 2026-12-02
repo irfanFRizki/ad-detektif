@@ -1,0 +1,71 @@
+package id.irfan.addetektif
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.view.inputmethod.InputMethodManager
+
+object Core {
+    const val BG = "BG_LAUNCH"        // app muncul di depan tanpa interaksi pengguna
+    const val OVERLAY = "OVERLAY"     // jendela melayang di atas aplikasi lain
+    const val AD_SDK = "AD_SDK"       // activity milik SDK iklan tampil
+    const val HIDDEN = "USAGE_HIDDEN" // tampil di layar tapi tanpa ikon launcher
+    const val NOTIF = "NOTIF"         // notifikasi promosi/non-pesan
+    const val FG = "FG"               // pembukaan normal (konteks saja)
+
+    val weight = mapOf(BG to 5, OVERLAY to 4, HIDDEN to 4, AD_SDK to 2, NOTIF to 1, FG to 0)
+    val dedupeMs = mapOf(BG to 15_000L, OVERLAY to 30_000L, HIDDEN to 0L, AD_SDK to 15_000L, NOTIF to 5_000L, FG to 5_000L)
+
+    val sdkKeys = listOf(
+        "com.google.android.gms.ads", "com.facebook.ads", "com.unity3d.ads", "com.unity3d.services",
+        "com.applovin", "com.vungle", "com.ironsource", "com.bytedance.sdk.openadsdk", "com.mbridge",
+        "com.startapp", "com.inmobi", "com.chartboost", "net.pubnative", "com.adcolony", "com.mopub",
+        "com.fyber", "com.smaato", "com.mintegral", "com.pangle", "AdActivity", "InterstitialActivity"
+    )
+
+    private var ignoredAt = 0L
+    private var ignoredSet: Set<String> = emptySet()
+    private var homeSet: Set<String> = emptySet()
+    private val last = HashMap<String, Long>()
+
+    @Synchronized
+    private fun reload(ctx: Context) {
+        val now = System.currentTimeMillis()
+        if (now - ignoredAt < 60_000 && ignoredSet.isNotEmpty()) return
+        val pm = ctx.packageManager
+        val home = HashSet<String>()
+        try {
+            val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            pm.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY).forEach { home.add(it.activityInfo.packageName) }
+        } catch (_: Exception) {}
+        val s = HashSet<String>(home)
+        s.addAll(listOf("android", "com.android.systemui", "com.android.settings",
+            "com.google.android.permissioncontroller", "com.android.permissioncontroller", ctx.packageName))
+        try {
+            val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            imm.enabledInputMethodList.forEach { s.add(it.packageName) }
+        } catch (_: Exception) {}
+        homeSet = home
+        ignoredSet = s
+        ignoredAt = now
+    }
+
+    fun ignored(ctx: Context): Set<String> { reload(ctx); return ignoredSet }
+    fun isHome(ctx: Context, pkg: String): Boolean { reload(ctx); return pkg in homeSet }
+
+    fun label(ctx: Context, pkg: String): String = try {
+        val pm = ctx.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    @Synchronized
+    fun log(ctx: Context, pkg: String, src: String, detail: String) {
+        if (pkg.isEmpty() || pkg in ignored(ctx)) return
+        val now = System.currentTimeMillis()
+        val key = "$pkg|$src"
+        val win = dedupeMs[src] ?: 5_000L
+        if (now - (last[key] ?: 0L) < win) return
+        last[key] = now
+        AdDb.get(ctx).add(now, pkg, label(ctx, pkg), src, detail)
+    }
+}

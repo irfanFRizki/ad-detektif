@@ -1,0 +1,49 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Versi
+        id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}-dev"; fi
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Build release APK
+        run: gradle assembleRelease -PappVersion=${{ steps.ver.outputs.v }} -PappCode=${{ github.run_number }} --no-daemon
+
+      - name: Ganti nama APK
+        run: cp app/build/outputs/apk/release/app-release.apk AdDetektif-${{ steps.ver.outputs.v }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AdDetektif-apk
+          path: AdDetektif-*.apk
+
+      - name: Rilis (hanya tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AdDetektif-*.apk
+          generate_release_notes: true
