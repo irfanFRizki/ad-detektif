@@ -42,6 +42,10 @@ class MainActivity : Activity() {
     private var logAll = false
     private var shownTab = -1
     private lateinit var tabBar: LinearLayout
+    private lateinit var scanPanel: LinearLayout
+    private lateinit var radar: RadarView
+    private lateinit var scanStatus: TextView
+    private var scanning = false
     private var audit: List<AuditApp>? = null
     private var auditAt = 0L
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
@@ -61,6 +65,16 @@ class MainActivity : Activity() {
         sv.addView(root)
         tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(C_CARD); setPadding(dp(6), dp(6), dp(6), dp(6)) }
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C_BG) }
+        radar = RadarView(this)
+        scanStatus = tv("", 12f, C_GREEN, true).apply { gravity = Gravity.CENTER; setPadding(dp(8), dp(8), dp(8), 0) }
+        scanPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(30), dp(16), dp(14)); visibility = View.GONE
+            background = GradientDrawable().apply { setColor(C_CARD) }
+        }
+        scanPanel.addView(radar, LinearLayout.LayoutParams(dp(170), dp(170)))
+        scanPanel.addView(scanStatus, LinearLayout.LayoutParams(-1, -2))
+        outer.addView(scanPanel, LinearLayout.LayoutParams(-1, -2))
         outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
         setContentView(outer)
@@ -133,13 +147,7 @@ class MainActivity : Activity() {
 
         }
         if (tab == 1) {
-        root.addView(btn("Scan riwayat 24 jam (aplikasi tanpa ikon)") {
-            if (!usageOn()) { toast("Aktifkan Akses Penggunaan dulu"); return@btn }
-            Thread {
-                val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
-                runOnUiThread { toast(if (c < 0) "Gagal membaca riwayat" else "$c catatan baru"); refresh(true) }
-            }.start()
-        })
+        root.addView(btn("Scan riwayat 24 jam (aplikasi tanpa ikon)") { startScan() })
         // tersangka
         val sums = db.summary()
         val byPkg = sums.groupBy { it.pkg }
@@ -210,6 +218,37 @@ class MainActivity : Activity() {
         root.addView(btn("Hapus semua log") { db.clear(); refresh(true) })
         }
         sv.post { sv.scrollTo(0, y) }
+    }
+
+    private fun startScan() {
+        if (scanning) return
+        if (!usageOn()) { toast("Aktifkan Akses Penggunaan dulu"); return }
+        scanning = true
+        scanPanel.visibility = View.VISIBLE
+        scanStatus.setTextColor(C_GREEN)
+        scanStatus.text = "Membaca riwayat penggunaan 24 jam…"
+        radar.start()
+        h.postDelayed({ if (scanning) scanStatus.text = "Memeriksa ikon launcher tiap aplikasi…" }, 1000)
+        h.postDelayed({ if (scanning) scanStatus.text = "Menyusun hasil…" }, 2000)
+        val t0 = System.currentTimeMillis()
+        Thread {
+            val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
+            val wait = 2800L - (System.currentTimeMillis() - t0)
+            if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
+            runOnUiThread { finishScan(c) }
+        }.start()
+    }
+
+    private fun finishScan(c: Int) {
+        scanning = false
+        radar.stop(if (c > 0) c else 0)
+        when {
+            c < 0 -> { scanStatus.setTextColor(C_RED); scanStatus.text = "Gagal membaca riwayat" }
+            c == 0 -> { scanStatus.setTextColor(C_GREEN); scanStatus.text = "✓ Selesai — tidak ada aplikasi tanpa ikon yang baru" }
+            else -> { scanStatus.setTextColor(C_AMBER); scanStatus.text = "Selesai — $c catatan aplikasi tanpa ikon\n(lihat di LOG → Tampilkan semua kejadian)" }
+        }
+        refresh(true)
+        h.postDelayed({ if (!scanning) scanPanel.visibility = View.GONE }, 4500)
     }
 
     private fun buildTabs() {
