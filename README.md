@@ -18,6 +18,13 @@ Tiap paket diberi **skor** (bobot × jumlah kejadian) + bonus jika punya izin "t
 ## Blokir iklan lewat DNS pribadi (v0.2.0)
 Kartu **DNS Pribadi** menampilkan status dan mengisi nama host `dns.adguard.com` (iklan terblokir di semua aplikasi, internet tetap normal). Tombol aktifkan butuh izin sekali: `adb shell pm grant id.irfan.addetektif android.permission.WRITE_SECURE_SETTINGS`. Tanpa itu, isi manual di Setelan → DNS pribadi.
 
+## Fitur v0.4.0
+- **Pengalih DNS otomatis** — AdGuard di data seluler/WiFi biasa; jika WiFi (mis. router ber-adblock) gagal tersambung, pindah ke mode Otomatis dan mengingat WiFi itu.
+- **Pemindai SDK iklan** — tab SDK membaca manifest semua aplikasi (tanpa menjalankannya).
+- **Notifikasi iklan tertangkap** — "Movie menampilkan iklan Mintegral".
+- **Efektivitas DNS** — iklan per jam dengan vs tanpa proteksi; tanda "lolos DNS" per aplikasi.
+- **Pengingat layanan mati** — status layanan, pemeriksa berkala 15 menit, tombol Autostart/Baterai MIUI.
+
 ## Privasi
 Semua data **lokal** (SQLite di HP), tidak ada internet. Yang dicatat: nama paket, nama kelas/judul notifikasi, dan — hanya untuk jendela iklan/melayang — cuplikan teks pendek (maks. 6 potongan) agar tahu iklan apa yang tampil. Teks aplikasi biasa tidak dibaca. Kolom sandi diabaikan.
 

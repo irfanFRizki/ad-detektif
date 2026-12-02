@@ -17,17 +17,28 @@ object Core {
     val weight = mapOf(AD_SDK to 5)
     val dedupeMs = mapOf(BG to 15_000L, OVERLAY to 30_000L, HIDDEN to 0L, AD_SDK to 15_000L, NOTIF to 5_000L, FG to 5_000L)
 
+    // Kunci paket (tidak peka huruf besar/kecil). "com.unity3d" polos SENGAJA tidak dipakai: itu runtime game Unity, bukan iklan.
     private val sdks = listOf(
         "com.google.android.gms.ads" to "Google AdMob", "com.facebook.ads" to "Meta Audience Network",
-        "com.unity3d" to "Unity Ads", "com.applovin" to "AppLovin", "com.vungle" to "Vungle/Liftoff",
-        "com.ironsource" to "ironSource", "com.bytedance.sdk.openadsdk" to "Pangle (TikTok)", "com.pangle" to "Pangle (TikTok)",
+        "com.unity3d.ads" to "Unity Ads", "com.unity3d.services.ads" to "Unity Ads", "com.applovin" to "AppLovin",
+        "com.vungle" to "Vungle/Liftoff", "com.ironsource" to "ironSource",
+        "com.bytedance.sdk.openadsdk" to "Pangle (TikTok)", "com.pangle" to "Pangle (TikTok)",
         "com.mbridge" to "Mintegral", "com.mintegral" to "Mintegral", "com.startapp" to "StartApp", "com.inmobi" to "InMobi",
         "com.chartboost" to "Chartboost", "net.pubnative" to "PubNative", "com.adcolony" to "AdColony", "com.mopub" to "MoPub",
-        "com.fyber" to "Fyber", "com.smaato" to "Smaato", "AdActivity" to "SDK iklan (umum)", "InterstitialActivity" to "SDK iklan (umum)"
+        "com.fyber" to "Fyber", "com.smaato" to "Smaato"
     )
+    // Nama umum: peka huruf besar/kecil agar "DownloadActivity" dkk tidak ikut cocok.
+    private val generic = listOf("AdActivity", "InterstitialActivity")
 
-    /** Nama SDK iklan dari nama kelas activity, atau null jika bukan SDK iklan. */
-    fun sdkName(cls: String): String? = sdks.firstOrNull { cls.contains(it.first, ignoreCase = true) }?.second
+    /** Nama SDK iklan dari nama kelas/komponen, atau null jika bukan SDK iklan. */
+    fun sdkName(cls: String): String? {
+        sdks.firstOrNull { cls.contains(it.first, ignoreCase = true) }?.let { return it.second }
+        if (generic.any { cls.contains(it) }) return "SDK iklan (umum)"
+        return null
+    }
+
+    fun sdkFromDetail(detail: String): String? =
+        Regex("^\\[SDK: (.+?)\\]").find(detail)?.groupValues?.get(1)
 
     private var ignoredAt = 0L
     private var ignoredSet: Set<String> = emptySet()
@@ -72,6 +83,9 @@ object Core {
         val win = dedupeMs[src] ?: 5_000L
         if (now - (last[key] ?: 0L) < win) return
         last[key] = now
-        AdDb.get(ctx).add(now, pkg, label(ctx, pkg), src, detail)
+        val prot = DnsManager.protectedNow(ctx)
+        val lbl = label(ctx, pkg)
+        val ok = AdDb.get(ctx).add(now, pkg, lbl, src, detail, if (prot) 1 else 0)
+        if (ok && src == AD_SDK) Notifier.adCaught(ctx, pkg, lbl, sdkFromDetail(detail), prot)
     }
 }

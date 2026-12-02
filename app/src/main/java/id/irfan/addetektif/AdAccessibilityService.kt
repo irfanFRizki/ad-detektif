@@ -1,6 +1,7 @@
 package id.irfan.addetektif
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
@@ -19,11 +20,46 @@ class AdAccessibilityService : AccessibilityService() {
     private var lastWin = 0L
     private val main = Handler(Looper.getMainLooper())
 
+    companion object {
+        @Volatile var alive = false
+        @Volatile var lastBeat = 0L
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            lastBeat = System.currentTimeMillis()
+            DnsManager.tickMinute(applicationContext)
+            main.postDelayed(this, 60_000)
+        }
+    }
+
+    override fun onServiceConnected() {
+        alive = true
+        lastBeat = System.currentTimeMillis()
+        DnsManager.init(applicationContext)
+        WatchdogJob.schedule(applicationContext)
+        main.removeCallbacks(tick)
+        main.postDelayed(tick, 60_000)
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean {
+        alive = false
+        main.removeCallbacks(tick)
+        return super.onUnbind(intent)
+    }
+
+    override fun onDestroy() {
+        alive = false
+        main.removeCallbacks(tick)
+        super.onDestroy()
+    }
+
     override fun onInterrupt() {}
 
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         e ?: return
         val now = System.currentTimeMillis()
+        lastBeat = now
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
             AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> lastInteraction = now
