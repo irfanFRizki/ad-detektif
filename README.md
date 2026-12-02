@@ -12,9 +12,30 @@ Riwayat Android hanya menyimpan beberapa hari, jadi pindai rutin lebih berguna d
 ## Antarmuka (4 Tab)
 STATUS (izin, pantau sementara, scan riwayat, audit) · TERSANGKA (peringkat iklan SDK + konteks) · SDK (pindai statis) · LOG.
 
+## Cara memakai
+1. **Pasang APK** dari halaman [Releases](../../releases). Jika Play Protect memblokir, pilih "Tetap instal" (APK ditandatangani keystore CI, bukan Play Store).
+2. **Beri izin Akses Penggunaan** (tab STATUS → buka pengaturan → aktifkan Ad Detektif). Ini satu-satunya izin yang dibutuhkan untuk riwayat.
+3. Ketuk **Scan riwayat iklan**. Animasi radar berjalan, lalu hasilnya muncul.
+4. Buka tab **TERSANGKA**: hanya aplikasi dengan bukti SDK iklan. Tiap kartu menampilkan nama SDK, activity iklan, waktu, dan konteks ("dari layar utama (tanpa app dibuka)", "saat memakai X", "tepat setelah layar menyala").
+5. Buka tab **SDK** → "Pindai SDK iklan di semua aplikasi" untuk melihat aplikasi yang *memuat* SDK iklan (bukti SDK ada, bukan bukti iklan tampil).
+6. **Ketuk** kartu tersangka untuk membuka Info App (cabut izin melayang, dll). **Tahan** untuk mencopot.
+7. Opsional: **Pantau sementara** (30 mnt / 2 jam / 6 jam, mati otomatis) untuk menangkap iklan real-time. **Matikan sebelum membuka mBanking.**
+8. Selesai memburu iklan? Copot Ad Detektif; aplikasi ini dirancang sekali pakai.
+
+Batas: Android hanya menyimpan riwayat beberapa hari; banner di dalam tampilan game sendiri tidak bisa diberi nama.
+
+## Tampilan
+> Gambar di bawah adalah **ilustrasi** yang dirender dari desain UI dengan data contoh, bukan tangkapan layar perangkat asli.
+
+| STATUS | TERSANGKA | SDK | LOG |
+|---|---|---|---|
+| ![](docs/screenshots/1-status.png) | ![](docs/screenshots/2-tersangka.png) | ![](docs/screenshots/3-sdk.png) | ![](docs/screenshots/4-log.png) |
+
+Animasi radar saat memindai: ![](docs/screenshots/5-pindai-radar.png)
+
 ## Privasi & Izin
 - `BIND_ACCESSIBILITY_SERVICE`: mendeteksi jendela/iklan yang muncul dan membaca cuplikan teks pendek hanya pada jendela iklan/melayang (tidak pada aplikasi biasa).
-- `PACKAGE_USAGE_STATS`: opsional, untuk pemindaian riwayat 24 jam aplikasi tanpa ikon launcher.
+- `PACKAGE_USAGE_STATS`: untuk pemindaian riwayat 72 jam (iklan SDK dan aplikasi tanpa ikon launcher).
 - `QUERY_ALL_PACKAGES`: membaca label dan daftar aplikasi terpasang untuk audit lokal.
 - Tidak ada koneksi internet, tidak ada DNS check, tidak ada notifikasi, dan tidak ada watchdog job.
 - Aksesibilitas hanya aktif sementara; aplikasi bank sering menolak berjalan saat Aksesibilitas aktif.
