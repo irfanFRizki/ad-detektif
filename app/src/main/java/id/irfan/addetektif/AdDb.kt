@@ -28,7 +28,7 @@ class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationC
     @Synchronized
     fun add(ts: Long, pkg: String, label: String, src: String, detail: String): Boolean {
         val cv = ContentValues().apply {
-            put("ts", ts); put("pkg", pkg); put("label", label); put("src", src); put("detail", detail.take(160))
+            put("ts", ts); put("pkg", pkg); put("label", label); put("src", src); put("detail", detail.take(320))
         }
         val db = writableDatabase
         val id = db.insertWithOnConflict("ev", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
@@ -42,6 +42,15 @@ class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationC
     fun recent(limit: Int): List<Ev> {
         val out = ArrayList<Ev>()
         readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev ORDER BY ts DESC LIMIT ?", arrayOf(limit.toString())).use { c ->
+            while (c.moveToNext()) out.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5) ?: ""))
+        }
+        return out
+    }
+
+    @Synchronized
+    fun forPkg(pkg: String, limit: Int): List<Ev> {
+        val out = ArrayList<Ev>()
+        readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev WHERE pkg=? AND src!='FG' ORDER BY ts DESC LIMIT ?", arrayOf(pkg, limit.toString())).use { c ->
             while (c.moveToNext()) out.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5) ?: ""))
         }
         return out

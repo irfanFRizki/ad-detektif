@@ -16,12 +16,17 @@ object Core {
     val weight = mapOf(BG to 5, OVERLAY to 4, HIDDEN to 4, AD_SDK to 2, NOTIF to 1, FG to 0)
     val dedupeMs = mapOf(BG to 15_000L, OVERLAY to 30_000L, HIDDEN to 0L, AD_SDK to 15_000L, NOTIF to 5_000L, FG to 5_000L)
 
-    val sdkKeys = listOf(
-        "com.google.android.gms.ads", "com.facebook.ads", "com.unity3d.ads", "com.unity3d.services",
-        "com.applovin", "com.vungle", "com.ironsource", "com.bytedance.sdk.openadsdk", "com.mbridge",
-        "com.startapp", "com.inmobi", "com.chartboost", "net.pubnative", "com.adcolony", "com.mopub",
-        "com.fyber", "com.smaato", "com.mintegral", "com.pangle", "AdActivity", "InterstitialActivity"
+    private val sdks = listOf(
+        "com.google.android.gms.ads" to "Google AdMob", "com.facebook.ads" to "Meta Audience Network",
+        "com.unity3d" to "Unity Ads", "com.applovin" to "AppLovin", "com.vungle" to "Vungle/Liftoff",
+        "com.ironsource" to "ironSource", "com.bytedance.sdk.openadsdk" to "Pangle (TikTok)", "com.pangle" to "Pangle (TikTok)",
+        "com.mbridge" to "Mintegral", "com.mintegral" to "Mintegral", "com.startapp" to "StartApp", "com.inmobi" to "InMobi",
+        "com.chartboost" to "Chartboost", "net.pubnative" to "PubNative", "com.adcolony" to "AdColony", "com.mopub" to "MoPub",
+        "com.fyber" to "Fyber", "com.smaato" to "Smaato", "AdActivity" to "SDK iklan (umum)", "InterstitialActivity" to "SDK iklan (umum)"
     )
+
+    /** Nama SDK iklan dari nama kelas activity, atau null jika bukan SDK iklan. */
+    fun sdkName(cls: String): String? = sdks.firstOrNull { cls.contains(it.first, ignoreCase = true) }?.second
 
     private var ignoredAt = 0L
     private var ignoredSet: Set<String> = emptySet()

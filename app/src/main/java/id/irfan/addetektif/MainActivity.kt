@@ -169,6 +169,11 @@ class MainActivity : Activity() {
                     addView(tv(r.pkg, 10f, C_DIM, false))
                     addView(tv(r.tags, 11f, color, false))
                     addView(bar(r.score / top, color))
+                    val evs = db.forPkg(r.pkg, 40)
+                    val sdkNames = evs.mapNotNull { Regex("^\\[SDK: (.+?)\\]").find(it.detail)?.groupValues?.get(1) }.distinct()
+                    if (sdkNames.isNotEmpty()) addView(tv("SDK iklan: ${sdkNames.joinToString(", ")}", 11f, C_CYAN, true))
+                    addView(tv("Iklan/kejadian terakhir:", 10f, C_DIM, true).apply { setPadding(0, dp(4), 0, 0) })
+                    for (e in evs.take(4)) addView(tv("${fmt.format(Date(e.ts))} · ${srcName(e.src)}\n${e.detail}", 10f, C_TEXT, false).apply { setPadding(0, dp(3), 0, 0) })
                     addView(tv("skor ${r.score} · terakhir ${fmt.format(Date(r.last))}  — ketuk: info app, tahan: copot", 10f, C_DIM, false))
                     setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${r.pkg}"))) }
                     setOnLongClickListener { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${r.pkg}"))); true }
@@ -238,6 +243,15 @@ class MainActivity : Activity() {
             toast("Butuh izin sekali lewat ADB (lihat petunjuk di bawah tombol)")
         }
         refresh(true)
+    }
+
+    private fun srcName(src: String) = when (src) {
+        Core.BG -> "muncul di depan tanpa dibuka"
+        Core.OVERLAY -> "jendela melayang"
+        Core.AD_SDK -> "iklan SDK"
+        Core.HIDDEN -> "tampil tanpa ikon"
+        Core.NOTIF -> "notifikasi"
+        else -> src
     }
 
     private fun tagText(src: String, n: Int): String? = when (src) {
