@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.net.VpnService
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,7 +34,6 @@ class MainActivity : Activity() {
         const val C_DIM = 0xFF7B8A80.toInt()
     }
 
-    private val REQ_VPN = 77
     private val h = Handler(Looper.getMainLooper())
     private lateinit var sv: ScrollView
     private lateinit var root: LinearLayout
@@ -91,8 +89,7 @@ class MainActivity : Activity() {
     private fun refresh(force: Boolean) {
         val db = AdDb.get(this)
         val a = a11yOn(); val u = usageOn(); val n = notifOn()
-        val blocked = Blocker.get(this)
-        val s = "${db.maxId()}|$a$u$n|${audit?.size}|${blocked.sorted()}"
+        val s = "${db.maxId()}|$a$u$n|${audit?.size}|${dnsHost()}"
         if (!force && s == sig) return
         sig = s
         val y = sv.scrollY
@@ -121,6 +118,18 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(0, -2, 1f))
         actions.addView(btn("Hapus log") { db.clear(); refresh(true) }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(actions)
+
+        // dns pribadi
+        root.addView(section("DNS PRIBADI (BLOKIR IKLAN)"))
+        val dh = dnsHost()
+        if (dh.isNotEmpty()) {
+            root.addView(tv("● Aktif: $dh", 12f, C_GREEN, true))
+        } else {
+            root.addView(tv("○ Belum aktif. Isi nama host DNS pribadi dengan $DNS_HOST agar iklan terblokir untuk semua aplikasi, internet tetap normal.", 11f, C_RED, false))
+            root.addView(btn("Aktifkan $DNS_HOST") { enableDns() })
+            root.addView(tv("Tombol di atas butuh izin sekali via ADB:\nadb shell pm grant $packageName android.permission.WRITE_SECURE_SETTINGS\nAtau manual: Setelan → Jaringan & internet → DNS pribadi → Nama host penyedia DNS pribadi → $DNS_HOST", 10f, C_DIM, false).apply { setPadding(0, dp(6), 0, dp(4)) })
+            root.addView(btn("Buka pengaturan jaringan") { open(Settings.ACTION_WIRELESS_SETTINGS) })
+        }
 
         // tersangka
         val sums = db.summary()
@@ -152,25 +161,12 @@ class MainActivity : Activity() {
                     addView(tv(r.pkg, 10f, C_DIM, false))
                     addView(tv(r.tags, 11f, color, false))
                     addView(bar(r.score / top, color))
-                    addView(btn(if (r.pkg in blocked) "Lepas blokir internet" else "Blokir internet app ini") { toggleBlock(r.pkg) })
                     addView(tv("skor ${r.score} · terakhir ${fmt.format(Date(r.last))}  — ketuk: info app, tahan: copot", 10f, C_DIM, false))
                     setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${r.pkg}"))) }
                     setOnLongClickListener { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${r.pkg}"))); true }
                 })
             }
         }
-
-        // diblokir
-        root.addView(section("INTERNET DIBLOKIR (${blocked.size})"))
-        if (blocked.isEmpty()) root.addView(tv("Belum ada. Blokir internet sebuah game = iklan online tidak muncul, game offline tetap jalan.", 11f, C_DIM, false))
-        for (p in blocked.sorted()) {
-            root.addView(card {
-                addView(tv(Core.label(this@MainActivity, p), 13f, C_TEXT, true))
-                addView(tv(p, 10f, C_DIM, false))
-                addView(btn("Lepas blokir") { toggleBlock(p) })
-            })
-        }
-        if (blocked.isNotEmpty()) root.addView(tv("Catatan: Android hanya mengizinkan 1 VPN aktif. Jika memakai Tailscale/VPN lain, salah satunya akan terputus.", 10f, C_AMBER, false))
 
         // izin overlay
         val ov = (audit ?: emptyList()).filter { it.overlay }.sortedBy { it.label.lowercase() }
@@ -197,26 +193,21 @@ class MainActivity : Activity() {
         sv.post { sv.scrollTo(0, y) }
     }
 
-    private fun toggleBlock(pkg: String) {
-        val st = Blocker.get(this).toMutableSet()
-        if (!st.add(pkg)) st.remove(pkg)
-        Blocker.set(this, st)
-        applyBlock()
-        refresh(true)
-    }
+    private val DNS_HOST = "dns.adguard.com"
 
-    private fun applyBlock() {
-        if (Blocker.get(this).isEmpty()) { startService(Intent(this, BlockVpnService::class.java)); return }
-        val i = VpnService.prepare(this)
-        if (i != null) startActivityForResult(i, REQ_VPN) else startService(Intent(this, BlockVpnService::class.java))
-    }
+    private fun dnsHost(): String =
+        if (Settings.Global.getString(contentResolver, "private_dns_mode") == "hostname")
+            Settings.Global.getString(contentResolver, "private_dns_specifier") ?: "" else ""
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(req: Int, res: Int, data: Intent?) {
-        super.onActivityResult(req, res, data)
-        if (req == REQ_VPN) {
-            if (res == RESULT_OK) startService(Intent(this, BlockVpnService::class.java)) else toast("Izin VPN ditolak, blokir tidak aktif")
+    private fun enableDns() {
+        try {
+            Settings.Global.putString(contentResolver, "private_dns_specifier", DNS_HOST)
+            Settings.Global.putString(contentResolver, "private_dns_mode", "hostname")
+            toast("DNS pribadi aktif: $DNS_HOST")
+        } catch (_: SecurityException) {
+            toast("Butuh izin sekali lewat ADB (lihat petunjuk di bawah tombol)")
         }
+        refresh(true)
     }
 
     private fun tagText(src: String, n: Int): String? = when (src) {

@@ -15,8 +15,8 @@ Tiap paket diberi **skor** (bobot × jumlah kejadian) + bonus jika punya izin "t
 
 > Deteksi "tanpa dibuka" adalah heuristik (tidak ada klik dalam 2,5 detik terakhir). Berpindah aplikasi lewat gesture/recents bisa terhitung palsu — yang penting adalah paket yang **berulang** muncul.
 
-## Blokir internet per aplikasi (v0.2.0)
-Tombol **Blokir internet app ini** pada kartu tersangka membuat VPN lokal yang hanya menangkap aplikasi terpilih lalu membuang paketnya: aplikasi itu tanpa internet (iklan online tidak muncul), aplikasi lain normal. Tidak ada data keluar HP. Android hanya mengizinkan 1 VPN aktif.
+## Blokir iklan lewat DNS pribadi (v0.2.0)
+Kartu **DNS Pribadi** menampilkan status dan mengisi nama host `dns.adguard.com` (iklan terblokir di semua aplikasi, internet tetap normal). Tombol aktifkan butuh izin sekali: `adb shell pm grant id.irfan.addetektif android.permission.WRITE_SECURE_SETTINGS`. Tanpa itu, isi manual di Setelan → DNS pribadi.
 
 ## Privasi
 Semua data **lokal** (SQLite di HP), tidak ada internet. Hanya nama paket + nama kelas/judul notifikasi yang dicatat; isi layar tidak dibaca.
