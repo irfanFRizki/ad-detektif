@@ -236,7 +236,7 @@ class MainActivity : Activity() {
             try { startActivity(Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))) }
             catch (_: Exception) { toast("Buka Keamanan → Izin → Autostart") }
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(btn("Baterai") { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATIONS_SETTINGS) }, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(btn("Baterai") { open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) }, LinearLayout.LayoutParams(0, -2, 1f))
         root.addView(row)
     }
 
