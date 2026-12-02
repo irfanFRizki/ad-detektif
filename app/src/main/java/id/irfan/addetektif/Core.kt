@@ -6,27 +6,29 @@ import android.content.pm.PackageManager
 import android.view.inputmethod.InputMethodManager
 
 object Core {
-    const val BG = "BG_LAUNCH"        // app muncul di depan tanpa interaksi pengguna
-    const val OVERLAY = "OVERLAY"     // jendela melayang di atas aplikasi lain
-    const val AD_SDK = "AD_SDK"       // activity milik SDK iklan tampil
-    const val HIDDEN = "USAGE_HIDDEN" // tampil di layar tapi tanpa ikon launcher
-    const val NOTIF = "NOTIF"         // notifikasi promosi/non-pesan
-    const val FG = "FG"               // pembukaan normal (konteks saja)
-
-    // Skor tersangka HANYA dari iklan SDK yang terbukti (nama SDK dikenali); kejadian lain hanya masuk Log lengkap.
-    val weight = mapOf(AD_SDK to 5)
-    val dedupeMs = mapOf(BG to 15_000L, OVERLAY to 30_000L, HIDDEN to 0L, AD_SDK to 15_000L, NOTIF to 5_000L, FG to 5_000L)
-
     // Kunci paket (tidak peka huruf besar/kecil). "com.unity3d" polos SENGAJA tidak dipakai: itu runtime game Unity, bukan iklan.
     private val sdks = listOf(
-        "com.google.android.gms.ads" to "Google AdMob", "com.facebook.ads" to "Meta Audience Network",
-        "com.unity3d.ads" to "Unity Ads", "com.unity3d.services.ads" to "Unity Ads", "com.applovin" to "AppLovin",
-        "com.vungle" to "Vungle/Liftoff", "com.ironsource" to "ironSource",
-        "com.bytedance.sdk.openadsdk" to "Pangle (TikTok)", "com.pangle" to "Pangle (TikTok)",
-        "com.mbridge" to "Mintegral", "com.mintegral" to "Mintegral", "com.startapp" to "StartApp", "com.inmobi" to "InMobi",
-        "com.chartboost" to "Chartboost", "net.pubnative" to "PubNative", "com.adcolony" to "AdColony", "com.mopub" to "MoPub",
-        "com.fyber" to "Fyber", "com.smaato" to "Smaato"
+        "com.google.android.gms.ads" to "Google AdMob",
+        "com.facebook.ads" to "Meta Audience Network",
+        "com.unity3d.ads" to "Unity Ads",
+        "com.unity3d.services.ads" to "Unity Ads",
+        "com.applovin" to "AppLovin",
+        "com.vungle" to "Vungle/Liftoff",
+        "com.ironsource" to "ironSource",
+        "com.bytedance.sdk.openadsdk" to "Pangle (TikTok)",
+        "com.pangle" to "Pangle (TikTok)",
+        "com.mbridge" to "Mintegral",
+        "com.mintegral" to "Mintegral",
+        "com.startapp" to "StartApp",
+        "com.inmobi" to "InMobi",
+        "com.chartboost" to "Chartboost",
+        "net.pubnative" to "PubNative",
+        "com.adcolony" to "AdColony",
+        "com.mopub" to "MoPub",
+        "com.fyber" to "Fyber",
+        "com.smaato" to "Smaato"
     )
+
     // Nama umum: peka huruf besar/kecil agar "DownloadActivity" dkk tidak ikut cocok.
     private val generic = listOf("AdActivity", "InterstitialActivity")
 
@@ -37,55 +39,36 @@ object Core {
         return null
     }
 
-    fun sdkFromDetail(detail: String): String? =
-        Regex("^\\[SDK: (.+?)\\]").find(detail)?.groupValues?.get(1)
-
-    private var ignoredAt = 0L
-    private var ignoredSet: Set<String> = emptySet()
-    private var homeSet: Set<String> = emptySet()
-    private val last = HashMap<String, Long>()
-
-    @Synchronized
-    private fun reload(ctx: Context) {
-        val now = System.currentTimeMillis()
-        if (now - ignoredAt < 60_000 && ignoredSet.isNotEmpty()) return
+    @Suppress("DEPRECATION")
+    fun ignored(ctx: Context): Set<String> {
         val pm = ctx.packageManager
-        val home = HashSet<String>()
+        val s = HashSet<String>()
         try {
             val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            pm.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY).forEach { home.add(it.activityInfo.packageName) }
+            pm.queryIntentActivities(i, PackageManager.MATCH_DEFAULT_ONLY)
+                .forEach { s.add(it.activityInfo.packageName) }
         } catch (_: Exception) {}
-        val s = HashSet<String>(home)
-        s.addAll(listOf("android", "com.android.systemui", "com.android.settings",
-            "com.google.android.permissioncontroller", "com.android.permissioncontroller", ctx.packageName))
+        s.addAll(
+            listOf(
+                "android",
+                "com.android.systemui",
+                "com.android.settings",
+                "com.google.android.permissioncontroller",
+                "com.android.permissioncontroller",
+                ctx.packageName
+            )
+        )
         try {
             val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
             imm.enabledInputMethodList.forEach { s.add(it.packageName) }
         } catch (_: Exception) {}
-        homeSet = home
-        ignoredSet = s
-        ignoredAt = now
+        return s
     }
-
-    fun ignored(ctx: Context): Set<String> { reload(ctx); return ignoredSet }
-    fun isHome(ctx: Context, pkg: String): Boolean { reload(ctx); return pkg in homeSet }
 
     fun label(ctx: Context, pkg: String): String = try {
         val pm = ctx.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-    } catch (_: Exception) { pkg }
-
-    @Synchronized
-    fun log(ctx: Context, pkg: String, src: String, detail: String) {
-        if (pkg.isEmpty() || pkg in ignored(ctx)) return
-        val now = System.currentTimeMillis()
-        val key = "$pkg|$src"
-        val win = dedupeMs[src] ?: 5_000L
-        if (now - (last[key] ?: 0L) < win) return
-        last[key] = now
-        val prot = DnsManager.protectedNow(ctx)
-        val lbl = label(ctx, pkg)
-        val ok = AdDb.get(ctx).add(now, pkg, lbl, src, detail, if (prot) 1 else 0)
-        if (ok && src == AD_SDK) Notifier.adCaught(ctx, pkg, lbl, sdkFromDetail(detail), prot)
+    } catch (_: Exception) {
+        pkg
     }
 }
