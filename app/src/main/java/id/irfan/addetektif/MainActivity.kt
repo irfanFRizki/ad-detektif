@@ -1,6 +1,7 @@
 package id.irfan.addetektif
 
 import android.app.Activity
+import android.app.AppOpsManager
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -16,6 +18,9 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 class MainActivity : Activity() {
     companion object {
@@ -30,62 +35,96 @@ class MainActivity : Activity() {
     }
 
     private val h = Handler(Looper.getMainLooper())
-    private lateinit var scanBtn: Button
+    private lateinit var sv: ScrollView
+    private lateinit var root: LinearLayout
+    private lateinit var tabBar: LinearLayout
     private lateinit var scanPanel: LinearLayout
     private lateinit var radar: RadarView
     private lateinit var scanStatus: TextView
-    private lateinit var resultsBox: LinearLayout
     private var scanning = false
+    private var sig = ""
+    private var tab = 0
+    private var shownTab = -1
+    private var logAll = false
+    private var audit: List<AuditApp>? = null
+    private var auditAt = 0L
+    private val createdAt = System.currentTimeMillis()
+    private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
+    private val tick = object : Runnable {
+        override fun run() {
+            refresh(false)
+            h.postDelayed(this, 4000)
+        }
+    }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
-
-        val root = LinearLayout(this).apply {
+        tab = intent?.getIntExtra("tab", 0) ?: 0
+        sv = ScrollView(this).apply { setBackgroundColor(C_BG) }
+        root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(28), dp(16), dp(40))
         }
-
-        root.addView(tv("Ad Detektif", 22f, C_GREEN, true))
-        root.addView(
-            tv("Pindai aplikasi ber-SDK iklan sekali pakai", 12f, C_DIM, false)
-                .apply { setPadding(0, dp(2), 0, dp(16)) }
-        )
-
-        scanBtn = btn("Pindai sekarang", C_GREEN, C_BG) { startScan() }
-        root.addView(scanBtn, LinearLayout.LayoutParams(-1, -2))
-
+        sv.addView(root)
+        tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundColor(C_CARD)
+            setPadding(dp(4), dp(6), dp(4), dp(6))
+        }
         radar = RadarView(this)
         scanStatus = tv("", 12f, C_GREEN, true).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), 0)
+            setPadding(dp(8), dp(8), dp(8), 0)
         }
         scanPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(20), dp(16), dp(16))
+            setPadding(dp(16), dp(24), dp(16), dp(14))
             visibility = View.GONE
-            background = GradientDrawable().apply {
-                setColor(C_CARD)
-                cornerRadius = dp(10).toFloat()
-            }
+            background = GradientDrawable().apply { setColor(C_CARD) }
         }
         scanPanel.addView(radar, LinearLayout.LayoutParams(dp(170), dp(170)))
         scanPanel.addView(scanStatus, LinearLayout.LayoutParams(-1, -2))
-        root.addView(scanPanel, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
 
-        resultsBox = LinearLayout(this).apply {
+        val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(16), 0, 0)
-        }
-        root.addView(resultsBox, LinearLayout.LayoutParams(-1, -2))
-
-        val sv = ScrollView(this).apply {
             setBackgroundColor(C_BG)
-            addView(root, LinearLayout.LayoutParams(-1, -2))
         }
-        setContentView(sv)
+        outer.addView(scanPanel, LinearLayout.LayoutParams(-1, -2))
+        outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
+        outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
+        setContentView(outer)
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        tab = intent?.getIntExtra("tab", tab) ?: tab
+        sig = ""
+        refresh(true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        sig = ""
+        if (audit == null || System.currentTimeMillis() - auditAt > 60_000) {
+            Thread {
+                val a = try { Audit.run(this) } catch (_: Exception) { emptyList() }
+                runOnUiThread {
+                    audit = a
+                    auditAt = System.currentTimeMillis()
+                    refresh(true)
+                }
+            }.start()
+        }
+        h.post(tick)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        h.removeCallbacks(tick)
     }
 
     override fun onDestroy() {
@@ -93,87 +132,347 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun startScan() {
+    private fun a11yOn(): Boolean {
+        val s = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: return false
+        return s.split(':').any { it.startsWith("$packageName/") }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun usageOn(): Boolean {
+        val ops = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+        return ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName) == AppOpsManager.MODE_ALLOWED
+    }
+
+    private fun refresh(force: Boolean) {
+        val db = AdDb.get(this)
+        val a = a11yOn()
+        val u = usageOn()
+        val running = AdAccessibilityService.alive
+        val beat = AdAccessibilityService.lastBeat
+        val grace = System.currentTimeMillis() - createdAt < 5000
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}"
+        if (!force && s == sig) return
+        sig = s
+        val y = if (shownTab == tab) sv.scrollY else 0
+        shownTab = tab
+        buildTabs()
+        root.removeAllViews()
+        when (tab) {
+            0 -> tabStatus(a, u, running, beat, grace)
+            1 -> tabSuspects(db, a)
+            else -> tabLog(db)
+        }
+        sv.post { sv.scrollTo(0, y) }
+    }
+
+    // ===== TAB 0: STATUS =====
+    private fun tabStatus(a: Boolean, u: Boolean, running: Boolean, beat: Long, grace: Boolean) {
+        root.addView(tv("AD DETEKTIF", 22f, C_GREEN, true))
+        root.addView(
+            tv("Pemantau real-time iklan muncul tanpa dibuka", 12f, C_DIM, false)
+                .apply { setPadding(0, 0, 0, dp(14)) }
+        )
+
+        root.addView(card {
+            when {
+                !a -> {
+                    addView(tv("○ Pemantauan mati — aktifkan Aksesibilitas di bawah", 12f, C_RED, true))
+                }
+                running -> {
+                    val lastStr = if (beat > 0L) fmt.format(Date(beat)) else "baru aktif"
+                    addView(tv("● Pemantauan berjalan · terakhir aktif $lastStr", 12f, C_GREEN, true))
+                }
+                grace -> {
+                    addView(tv("… memeriksa layanan", 12f, C_DIM, false))
+                }
+                else -> {
+                    addView(
+                        tv(
+                            "○ Aksesibilitas aktif di pengaturan tapi layanan tidak berjalan (dimatikan sistem). Matikan lalu nyalakan lagi Aksesibilitas Ad Detektif.",
+                            12f,
+                            C_RED,
+                            true
+                        )
+                    )
+                }
+            }
+            addView(
+                btn("Buka pengaturan Aksesibilitas") { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            )
+        })
+
+        root.addView(section("IZIN"))
+        permRow("Aksesibilitas (deteksi real-time)", a) { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
+        permRow("Akses Penggunaan (riwayat 24 jam)", u) { open(Settings.ACTION_USAGE_ACCESS_SETTINGS) }
+        if (!a) {
+            root.addView(
+                tv(
+                    "Android 13+: jika tombol aktifkan abu-abu, buka Info Aplikasi Ad Detektif → menu ⋮ → \"Izinkan setelan terbatas\", lalu ulangi.",
+                    11f,
+                    C_AMBER,
+                    false
+                ).apply { setPadding(0, dp(4), 0, dp(6)) }
+            )
+            root.addView(btn("Buka Info Aplikasi") { openAppInfo(packageName) })
+        }
+
+        root.addView(section("RIWAYAT 24 JAM"))
+        root.addView(btn("Scan riwayat 24 jam") { startUsageScan() })
+        root.addView(
+            tv(
+                "Memeriksa aplikasi tanpa ikon launcher yang sempat muncul ke layar dalam 24 jam terakhir (butuh Akses Penggunaan).",
+                10f,
+                C_DIM,
+                false
+            ).apply { setPadding(0, dp(6), 0, 0) }
+        )
+
+        val list = audit ?: emptyList()
+        val ovCount = list.count { it.overlay }
+        val hidCount = list.count { it.hidden }
+        root.addView(section("AUDIT IZIN & APLIKASI TERSEMBUNYI"))
+        if (audit == null) {
+            root.addView(tv("Memuat daftar aplikasi…", 12f, C_DIM, false))
+        } else {
+            root.addView(
+                tv(
+                    "$ovCount aplikasi berizin melayang · $hidCount tanpa ikon launcher",
+                    11f,
+                    C_DIM,
+                    false
+                ).apply { setPadding(0, 0, 0, dp(6)) }
+            )
+            for (x in list.sortedWith(compareByDescending<AuditApp> { it.overlay && it.hidden }.thenBy { it.label.lowercase() }).take(25)) {
+                val badges = listOfNotNull(
+                    if (x.overlay) "izin melayang" else null,
+                    if (x.hidden) "tanpa ikon" else null
+                ).joinToString(" · ")
+                root.addView(card {
+                    addView(tv(x.label, 13f, C_TEXT, true))
+                    addView(tv(x.pkg, 10f, C_DIM, false))
+                    addView(tv(badges, 11f, if (x.overlay) C_AMBER else C_CYAN, false))
+                    setOnClickListener { openAppInfo(x.pkg) }
+                    setOnLongClickListener { uninstallPkg(x.pkg); true }
+                })
+            }
+        }
+    }
+
+    // ===== TAB 1: TERSANGKA =====
+    private fun tabSuspects(db: AdDb, a: Boolean) {
+        root.addView(btn("Scan riwayat 24 jam") { startUsageScan() })
+        root.addView(section("TERSANGKA (urut skor iklan SDK)"))
+
+        val byPkg = db.summary().groupBy { it.pkg }
+        data class Row(val pkg: String, val label: String, val score: Int, val count: Int, val last: Long)
+
+        val rows = byPkg.mapNotNull { (pkg, list) ->
+            var sc = 0
+            var cnt = 0
+            for (x in list) {
+                val w = Core.weight[x.src] ?: 0
+                if (w > 0) {
+                    sc += w * minOf(x.n, 20)
+                    cnt += x.n
+                }
+            }
+            if (sc <= 0) null else Row(pkg, list.first().label, sc, cnt, list.maxOf { it.last })
+        }.sortedByDescending { it.score }.take(15)
+
+        if (rows.isEmpty()) {
+            root.addView(
+                tv(
+                    if (a) {
+                        "Belum ada iklan SDK yang tertangkap. Biarkan HP berjalan; saat iklan muncul, kembali ke sini. (Kejadian lain ada di tab LOG → Semua.)"
+                    } else {
+                        "Aktifkan Aksesibilitas dulu agar pemantauan berjalan (tab STATUS)."
+                    },
+                    12f,
+                    C_DIM,
+                    false
+                )
+            )
+            return
+        }
+
+        val top = rows.first().score.toFloat()
+        for (r in rows) {
+            val color = if (r.score >= 20) C_RED else if (r.score >= 8) C_AMBER else C_CYAN
+            root.addView(card {
+                addView(tv(r.label, 15f, C_TEXT, true))
+                addView(tv(r.pkg, 10f, C_DIM, false))
+                addView(tv("iklan SDK ×${r.count}", 11f, color, false))
+                addView(bar(r.score / top, color))
+
+                val evs = db.forPkg(r.pkg, 40, Core.AD_SDK)
+                val sdkNames = evs.mapNotNull { Core.sdkFromDetail(it.detail) }.distinct()
+                if (sdkNames.isNotEmpty()) {
+                    addView(tv("SDK iklan: ${sdkNames.joinToString(", ")}", 11f, C_CYAN, true))
+                }
+                addView(tv("Iklan terakhir:", 10f, C_DIM, true).apply { setPadding(0, dp(4), 0, 0) })
+                for (e in evs.take(4)) {
+                    addView(
+                        tv("${fmt.format(Date(e.ts))} · iklan SDK\n${e.detail}", 10f, C_TEXT, false)
+                            .apply { setPadding(0, dp(3), 0, 0) }
+                    )
+                }
+                addView(
+                    tv("skor ${r.score} · terakhir ${fmt.format(Date(r.last))}  — ketuk: info app, tahan: copot", 10f, C_DIM, false)
+                        .apply { setPadding(0, dp(4), 0, 0) }
+                )
+                setOnClickListener { openAppInfo(r.pkg) }
+                setOnLongClickListener { uninstallPkg(r.pkg); true }
+            })
+        }
+    }
+
+    // ===== TAB 2: LOG =====
+    private fun tabLog(db: AdDb) {
+        root.addView(section(if (logAll) "LOG: SEMUA KEJADIAN" else "LOG: HANYA IKLAN SDK"))
+
+        val toggle = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        toggle.addView(
+            toggleBtn("Hanya iklan SDK", !logAll) {
+                logAll = false
+                refresh(true)
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(4) }
+        )
+        toggle.addView(
+            toggleBtn("Semua", logAll) {
+                logAll = true
+                refresh(true)
+            },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) }
+        )
+        root.addView(toggle)
+
+        if (logAll) {
+            root.addView(
+                tv(
+                    "Semua = termasuk app muncul tanpa dibuka (BG_LAUNCH), jendela melayang/toast (OVERLAY), dan app tanpa ikon (USAGE_HIDDEN).",
+                    10f,
+                    C_AMBER,
+                    false
+                ).apply { setPadding(0, 0, 0, dp(6)) }
+            )
+        }
+
+        val ev = db.recent(60, if (logAll) null else Core.AD_SDK)
+        if (ev.isEmpty()) {
+            root.addView(tv("Kosong.", 12f, C_DIM, false))
+        }
+        for (e in ev) {
+            val c = when (e.src) {
+                Core.BG, Core.HIDDEN -> C_RED
+                Core.OVERLAY -> C_AMBER
+                Core.AD_SDK -> C_CYAN
+                else -> C_DIM
+            }
+            root.addView(tv("${fmt.format(Date(e.ts))}  ${e.src}", 10f, c, true).apply { setPadding(0, dp(6), 0, 0) })
+            root.addView(tv("${e.label} (${e.pkg})", 12f, C_TEXT, false))
+            if (e.detail.isNotEmpty()) root.addView(tv(e.detail, 10f, C_DIM, false))
+        }
+        root.addView(
+            btn("Hapus semua log") {
+                db.clear()
+                refresh(true)
+            },
+            LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+        )
+    }
+
+    // ---------- pemindaian riwayat 24 jam + radar ----------
+    private fun startUsageScan() {
+        if (!usageOn()) {
+            toast("Aktifkan Akses Penggunaan dulu")
+            open(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+            return
+        }
         if (scanning) return
         scanning = true
-        scanBtn.isEnabled = false
-        scanBtn.alpha = 0.5f
-        resultsBox.removeAllViews()
         scanPanel.visibility = View.VISIBLE
         scanStatus.setTextColor(C_GREEN)
         val steps = listOf(
-            "Membaca daftar aplikasi terpasang…",
-            "Memeriksa komponen iklan di manifest…",
-            "Mencocokkan dengan daftar SDK…"
+            "Membaca riwayat penggunaan 24 jam…",
+            "Memeriksa ikon launcher tiap aplikasi…",
+            "Menyusun hasil…"
         )
         scanStatus.text = steps[0]
         radar.start()
         steps.drop(1).forEachIndexed { i, t ->
-            h.postDelayed({ if (scanning) scanStatus.text = t }, 900L * (i + 1))
+            h.postDelayed({ if (scanning) scanStatus.text = t }, 1000L * (i + 1))
         }
-
         val t0 = System.currentTimeMillis()
         Thread {
-            val res = try {
-                SdkScan.run(this)
-            } catch (_: Exception) {
-                null
-            }
-            val wait = 2500L - (System.currentTimeMillis() - t0)
+            val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
+            val wait = 2800L - (System.currentTimeMillis() - t0)
             if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
-            runOnUiThread { finishScan(res) }
+            runOnUiThread { finishUsageScan(c) }
         }.start()
     }
 
-    private fun finishScan(res: List<SdkApp>?) {
+    private fun finishUsageScan(c: Int) {
         scanning = false
-        scanBtn.isEnabled = true
-        scanBtn.alpha = 1f
-        val count = res?.size ?: 0
-        radar.stop(count)
-        when {
-            res == null -> {
-                scanStatus.setTextColor(C_RED)
-                scanStatus.text = "Gagal memindai aplikasi terpasang"
-            }
-            res.isEmpty() -> {
-                scanStatus.setTextColor(C_GREEN)
-                scanStatus.text = "✓ Tidak ada aplikasi dengan SDK iklan dikenal"
-            }
-            else -> {
-                scanStatus.setTextColor(C_AMBER)
-                scanStatus.text = "Selesai — ${res.size} aplikasi memuat SDK iklan"
-            }
+        radar.stop(if (c > 0) c else 0)
+        val (text, color) = when {
+            c < 0 -> "Gagal membaca riwayat" to C_RED
+            c == 0 -> "✓ Selesai — tidak ada aplikasi tanpa ikon yang baru" to C_GREEN
+            else -> "Selesai — $c catatan aplikasi tanpa ikon\n(lihat di tab LOG → Semua)" to C_AMBER
         }
-        if (res != null) renderResults(res)
+        scanStatus.setTextColor(color)
+        scanStatus.text = text
+        refresh(true)
+        h.postDelayed({ if (!scanning) scanPanel.visibility = View.GONE }, 4500)
     }
 
-    private fun renderResults(list: List<SdkApp>) {
-        resultsBox.removeAllViews()
-        if (list.isNotEmpty()) {
-            resultsBox.addView(
-                tv(
-                    "HASIL (${list.size}) — ketuk: info app · tahan: copot",
-                    11f,
-                    C_CYAN,
-                    true
-                ).apply { setPadding(0, 0, 0, dp(8)) }
-            )
-            for (x in list) {
-                resultsBox.addView(card {
-                    addView(tv(x.label, 14f, C_TEXT, true))
-                    addView(tv(x.pkg, 10f, C_DIM, false))
-                    addView(tv("SDK: ${x.sdks.joinToString(", ")}", 11f, C_CYAN, false))
-                    setOnClickListener { openAppInfo(x.pkg) }
-                    setOnLongClickListener {
-                        uninstallPkg(x.pkg)
-                        true
-                    }
-                })
+    // ---------- tab bar & helper UI ----------
+    private fun buildTabs() {
+        tabBar.removeAllViews()
+        val names = listOf("STATUS", "TERSANGKA", "LOG")
+        names.forEachIndexed { i, nm ->
+            val on = i == tab
+            val b = Button(this).apply {
+                text = nm
+                isAllCaps = false
+                textSize = 11f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                setPadding(0, 0, 0, 0)
+                setTextColor(if (on) C_BG else C_GREEN)
+                background = GradientDrawable().apply {
+                    setColor(if (on) C_GREEN else C_CARD)
+                    cornerRadius = dp(8).toFloat()
+                }
+                setOnClickListener {
+                    tab = i
+                    refresh(true)
+                }
             }
+            tabBar.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
         }
-        val selfBtn = btn("Hapus aplikasi ini", C_RED, C_BG) { uninstallPkg(packageName) }
-        resultsBox.addView(selfBtn, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+    }
+
+    private fun permRow(name: String, on: Boolean, go: () -> Unit) {
+        val r = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(4))
+        }
+        r.addView(tv((if (on) "● " else "○ ") + name, 12f, if (on) C_GREEN else C_RED, false), LinearLayout.LayoutParams(0, -2, 1f))
+        if (!on) r.addView(btn("Aktifkan") { go() })
+        root.addView(r)
+    }
+
+    private fun open(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (_: Exception) {
+            toast("Tidak bisa membuka pengaturan")
+        }
     }
 
     private fun openAppInfo(pkg: String) {
@@ -192,6 +491,8 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun section(t: String) = tv(t, 12f, C_CYAN, true).apply { setPadding(0, dp(18), 0, dp(6)) }
+
     private fun tv(t: String, sp: Float, color: Int, bold: Boolean) = TextView(this).apply {
         text = t
         textSize = sp
@@ -199,14 +500,27 @@ class MainActivity : Activity() {
         typeface = Typeface.create(Typeface.MONOSPACE, if (bold) Typeface.BOLD else Typeface.NORMAL)
     }
 
-    private fun btn(t: String, bg: Int, fg: Int, click: () -> Unit) = Button(this).apply {
+    private fun btn(t: String, click: () -> Unit) = Button(this).apply {
         text = t
         isAllCaps = false
-        textSize = 12f
-        setTextColor(fg)
+        textSize = 11f
+        setTextColor(C_BG)
         typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         background = GradientDrawable().apply {
-            setColor(bg)
+            setColor(C_GREEN)
+            cornerRadius = dp(8).toFloat()
+        }
+        setOnClickListener { click() }
+    }
+
+    private fun toggleBtn(t: String, active: Boolean, click: () -> Unit) = Button(this).apply {
+        text = t
+        isAllCaps = false
+        textSize = 11f
+        setTextColor(if (active) C_BG else C_GREEN)
+        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        background = GradientDrawable().apply {
+            setColor(if (active) C_GREEN else C_CARD)
             cornerRadius = dp(8).toFloat()
         }
         setOnClickListener { click() }
@@ -221,6 +535,16 @@ class MainActivity : Activity() {
         }
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         build()
+    }
+
+    private fun bar(frac: Float, color: Int): View {
+        val box = LinearLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(-1, dp(5)).apply { topMargin = dp(6); bottomMargin = dp(4) }
+        }
+        val f = maxOf(0.03f, minOf(1f, frac))
+        box.addView(View(this).apply { setBackgroundColor(color) }, LinearLayout.LayoutParams(0, -1, f))
+        box.addView(View(this), LinearLayout.LayoutParams(0, -1, 1f - f + 0.0001f))
+        return box
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()

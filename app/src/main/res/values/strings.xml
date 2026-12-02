@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Ad Detektif</string>
+    <string name="a11y_desc">Mencatat nama paket aplikasi yang muncul di layar atau melayang di atas aplikasi lain, untuk melacak sumber iklan. Teks hanya dibaca dari jendela iklan/melayang (cuplikan pendek), tidak dari aplikasi biasa.</string>
 </resources>
