@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var root: LinearLayout
     private var sig = ""
     private var tab = 0
+    private var logAll = false
     private var shownTab = -1
     private lateinit var tabBar: LinearLayout
     private var audit: List<AuditApp>? = null
@@ -96,7 +97,7 @@ class MainActivity : Activity() {
     private fun refresh(force: Boolean) {
         val db = AdDb.get(this)
         val a = a11yOn(); val u = usageOn(); val n = notifOn()
-        val s = "$tab|${db.maxId()}|$a$u$n|${audit?.size}|${dnsHost()}"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u$n|${audit?.size}|${dnsHost()}"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -151,15 +152,12 @@ class MainActivity : Activity() {
                 sc += (Core.weight[x.src] ?: 0) * minOf(x.n, 20)
                 tagText(x.src, x.n)?.let { tags.add(it) }
             }
-            val au = auditMap[pkg]
-            if (au?.overlay == true) { sc += 2; tags.add("izin overlay") }
-            if (au?.hidden == true) { sc += 3; tags.add("tanpa ikon") }
-            Row(pkg, list.first().label, sc, tags.joinToString(" · "), list.maxOf { it.last }, au?.overlay == true, au?.hidden == true)
+            Row(pkg, list.first().label, sc, tags.joinToString(" · "), list.maxOf { it.last }, false, false)
         }.filter { it.score > 0 }.sortedByDescending { it.score }.take(15)
 
         root.addView(section("TERSANGKA (urut skor)"))
         if (rows.isEmpty()) {
-            root.addView(tv(if (a) "Belum ada catatan. Biarkan HP berjalan; saat iklan muncul, kembali ke sini." else "Aktifkan Aksesibilitas dulu agar pemantauan berjalan.", 12f, C_DIM, false))
+            root.addView(tv(if (a) "Belum ada iklan SDK yang tertangkap. Biarkan HP berjalan; saat iklan muncul, kembali ke sini. (Kejadian lain ada di tab LOG → Semua kejadian.)" else "Aktifkan Aksesibilitas dulu agar pemantauan berjalan.", 12f, C_DIM, false))
         } else {
             val top = rows.first().score.toFloat()
             for (r in rows) {
@@ -169,10 +167,10 @@ class MainActivity : Activity() {
                     addView(tv(r.pkg, 10f, C_DIM, false))
                     addView(tv(r.tags, 11f, color, false))
                     addView(bar(r.score / top, color))
-                    val evs = db.forPkg(r.pkg, 40)
+                    val evs = db.forPkg(r.pkg, 40, Core.AD_SDK)
                     val sdkNames = evs.mapNotNull { Regex("^\\[SDK: (.+?)\\]").find(it.detail)?.groupValues?.get(1) }.distinct()
                     if (sdkNames.isNotEmpty()) addView(tv("SDK iklan: ${sdkNames.joinToString(", ")}", 11f, C_CYAN, true))
-                    addView(tv("Iklan/kejadian terakhir:", 10f, C_DIM, true).apply { setPadding(0, dp(4), 0, 0) })
+                    addView(tv("Iklan terakhir:", 10f, C_DIM, true).apply { setPadding(0, dp(4), 0, 0) })
                     for (e in evs.take(4)) addView(tv("${fmt.format(Date(e.ts))} · ${srcName(e.src)}\n${e.detail}", 10f, C_TEXT, false).apply { setPadding(0, dp(3), 0, 0) })
                     addView(tv("skor ${r.score} · terakhir ${fmt.format(Date(r.last))}  — ketuk: info app, tahan: copot", 10f, C_DIM, false))
                     setOnClickListener { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${r.pkg}"))) }
@@ -198,8 +196,10 @@ class MainActivity : Activity() {
         }
         if (tab == 3) {
         // log
-        root.addView(section("LOG TERBARU"))
-        val ev = db.recent(60)
+        root.addView(section(if (logAll) "LOG: SEMUA KEJADIAN" else "LOG: HANYA IKLAN SDK"))
+        root.addView(btn(if (logAll) "Tampilkan hanya iklan SDK" else "Tampilkan semua kejadian") { logAll = !logAll; refresh(true) })
+        if (logAll) root.addView(tv("Semua kejadian = termasuk app muncul tanpa dibuka, jendela melayang, notifikasi, dan app tanpa ikon. Banyak yang bukan iklan.", 10f, C_AMBER, false))
+        val ev = db.recent(60, if (logAll) null else Core.AD_SDK)
         if (ev.isEmpty()) root.addView(tv("Kosong.", 12f, C_DIM, false))
         for (e in ev) {
             val c = when (e.src) { Core.BG, Core.HIDDEN -> C_RED; Core.OVERLAY -> C_AMBER; Core.AD_SDK -> C_CYAN; else -> C_DIM }

@@ -39,18 +39,19 @@ class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationC
     }
 
     @Synchronized
-    fun recent(limit: Int): List<Ev> {
+    fun recent(limit: Int, onlySrc: String? = null): List<Ev> {
         val out = ArrayList<Ev>()
-        readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev ORDER BY ts DESC LIMIT ?", arrayOf(limit.toString())).use { c ->
+        val where = if (onlySrc != null) "WHERE src='$onlySrc'" else ""
+        readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev $where ORDER BY ts DESC LIMIT ?", arrayOf(limit.toString())).use { c ->
             while (c.moveToNext()) out.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5) ?: ""))
         }
         return out
     }
 
     @Synchronized
-    fun forPkg(pkg: String, limit: Int): List<Ev> {
+    fun forPkg(pkg: String, limit: Int, onlySrc: String): List<Ev> {
         val out = ArrayList<Ev>()
-        readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev WHERE pkg=? AND src!='FG' ORDER BY ts DESC LIMIT ?", arrayOf(pkg, limit.toString())).use { c ->
+        readableDatabase.rawQuery("SELECT id,ts,pkg,label,src,detail FROM ev WHERE pkg=? AND src=? ORDER BY ts DESC LIMIT ?", arrayOf(pkg, onlySrc, limit.toString())).use { c ->
             while (c.moveToNext()) out.add(Ev(c.getLong(0), c.getLong(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5) ?: ""))
         }
         return out

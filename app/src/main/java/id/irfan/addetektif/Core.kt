@@ -13,7 +13,8 @@ object Core {
     const val NOTIF = "NOTIF"         // notifikasi promosi/non-pesan
     const val FG = "FG"               // pembukaan normal (konteks saja)
 
-    val weight = mapOf(BG to 5, OVERLAY to 4, HIDDEN to 4, AD_SDK to 2, NOTIF to 1, FG to 0)
+    // Skor tersangka HANYA dari iklan SDK yang terbukti (nama SDK dikenali); kejadian lain hanya masuk Log lengkap.
+    val weight = mapOf(AD_SDK to 5)
     val dedupeMs = mapOf(BG to 15_000L, OVERLAY to 30_000L, HIDDEN to 0L, AD_SDK to 15_000L, NOTIF to 5_000L, FG to 5_000L)
 
     private val sdks = listOf(

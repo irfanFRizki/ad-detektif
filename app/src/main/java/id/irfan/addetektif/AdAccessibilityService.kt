@@ -46,19 +46,16 @@ class AdAccessibilityService : AccessibilityService() {
         val interacted = now - lastInteraction < 2500
         val changed = pkg != lastPkg
         lastPkg = pkg
-        val src = when {
-            changed && !interacted -> Core.BG
-            sdk != null -> if (interacted) Core.AD_SDK else Core.BG
-            changed -> Core.FG
-            else -> return
-        }
         if (sdk == null) {
-            Core.log(this, pkg, src, cls)
+            // bukan SDK iklan -> hanya konteks untuk Log lengkap, tidak masuk daftar tersangka
+            if (changed) Core.log(this, pkg, if (interacted) Core.FG else Core.BG, cls)
         } else {
+            val src = Core.AD_SDK
+            val pre = if (interacted) "" else "[tanpa dibuka] "
             // beri waktu layar iklan terbentuk sebelum membaca cuplikan teksnya
             main.postDelayed({
                 val txt = snippet(try { rootInActiveWindow } catch (_: Exception) { null })
-                Core.log(this, pkg, src, "[SDK: $sdk] $cls" + if (txt.isNotEmpty()) " — teks: $txt" else "")
+                Core.log(this, pkg, src, "[SDK: $sdk] $pre$cls" + if (txt.isNotEmpty()) " — teks: $txt" else "")
             }, 700)
         }
     }
