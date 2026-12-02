@@ -38,6 +38,9 @@ class MainActivity : Activity() {
     private lateinit var sv: ScrollView
     private lateinit var root: LinearLayout
     private var sig = ""
+    private var tab = 0
+    private var shownTab = -1
+    private lateinit var tabBar: LinearLayout
     private var audit: List<AuditApp>? = null
     private var auditAt = 0L
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
@@ -55,7 +58,11 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(28), dp(16), dp(40))
         }
         sv.addView(root)
-        setContentView(sv)
+        tabBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setBackgroundColor(C_CARD); setPadding(dp(6), dp(6), dp(6), dp(6)) }
+        val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(C_BG) }
+        outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
+        outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
+        setContentView(outer)
     }
 
     override fun onResume() {
@@ -89,12 +96,15 @@ class MainActivity : Activity() {
     private fun refresh(force: Boolean) {
         val db = AdDb.get(this)
         val a = a11yOn(); val u = usageOn(); val n = notifOn()
-        val s = "${db.maxId()}|$a$u$n|${audit?.size}|${dnsHost()}"
+        val s = "$tab|${db.maxId()}|$a$u$n|${audit?.size}|${dnsHost()}"
         if (!force && s == sig) return
         sig = s
-        val y = sv.scrollY
+        val y = if (shownTab == tab) sv.scrollY else 0
+        shownTab = tab
+        buildTabs()
         root.removeAllViews()
 
+        if (tab == 0) {
         root.addView(tv("AD DETEKTIF", 22f, C_GREEN, true))
         root.addView(tv("Lacak aplikasi yang memunculkan iklan tanpa dibuka", 12f, C_DIM, false).apply { setPadding(0, 0, 0, dp(14)) })
 
@@ -108,17 +118,6 @@ class MainActivity : Activity() {
             root.addView(btn("Buka Info Aplikasi") { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })
         }
 
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10), 0, dp(4)) }
-        actions.addView(btn("Scan riwayat 24 jam") {
-            if (!usageOn()) { toast("Aktifkan Akses Penggunaan dulu"); return@btn }
-            Thread {
-                val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
-                runOnUiThread { toast(if (c < 0) "Gagal membaca riwayat" else "$c catatan baru"); refresh(true) }
-            }.start()
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(btn("Hapus log") { db.clear(); refresh(true) }, LinearLayout.LayoutParams(0, -2, 1f))
-        root.addView(actions)
-
         // dns pribadi
         root.addView(section("DNS PRIBADI (BLOKIR IKLAN)"))
         val dh = dnsHost()
@@ -131,6 +130,15 @@ class MainActivity : Activity() {
             root.addView(btn("Buka pengaturan jaringan") { open(Settings.ACTION_WIRELESS_SETTINGS) })
         }
 
+        }
+        if (tab == 1) {
+        root.addView(btn("Scan riwayat 24 jam (aplikasi tanpa ikon)") {
+            if (!usageOn()) { toast("Aktifkan Akses Penggunaan dulu"); return@btn }
+            Thread {
+                val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
+                runOnUiThread { toast(if (c < 0) "Gagal membaca riwayat" else "$c catatan baru"); refresh(true) }
+            }.start()
+        })
         // tersangka
         val sums = db.summary()
         val byPkg = sums.groupBy { it.pkg }
@@ -168,6 +176,8 @@ class MainActivity : Activity() {
             }
         }
 
+        }
+        if (tab == 2) {
         // izin overlay
         val ov = (audit ?: emptyList()).filter { it.overlay }.sortedBy { it.label.lowercase() }
         root.addView(section("APLIKASI BERIZIN MELAYANG (${ov.size})"))
@@ -180,6 +190,8 @@ class MainActivity : Activity() {
             })
         }
 
+        }
+        if (tab == 3) {
         // log
         root.addView(section("LOG TERBARU"))
         val ev = db.recent(60)
@@ -190,7 +202,25 @@ class MainActivity : Activity() {
             root.addView(tv("${e.label} (${e.pkg})", 12f, C_TEXT, false))
             if (e.detail.isNotEmpty()) root.addView(tv(e.detail, 10f, C_DIM, false))
         }
+        root.addView(btn("Hapus semua log") { db.clear(); refresh(true) })
+        }
         sv.post { sv.scrollTo(0, y) }
+    }
+
+    private fun buildTabs() {
+        tabBar.removeAllViews()
+        val names = listOf("STATUS", "TERSANGKA", "OVERLAY", "LOG")
+        names.forEachIndexed { i, nm ->
+            val on = i == tab
+            val b = Button(this).apply {
+                text = nm; isAllCaps = false; textSize = 10f
+                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+                setTextColor(if (on) C_BG else C_GREEN)
+                background = GradientDrawable().apply { setColor(if (on) C_GREEN else C_CARD); cornerRadius = dp(8).toFloat() }
+                setOnClickListener { tab = i; refresh(true) }
+            }
+            tabBar.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(2); marginEnd = dp(2) })
+        }
     }
 
     private val DNS_HOST = "dns.adguard.com"
