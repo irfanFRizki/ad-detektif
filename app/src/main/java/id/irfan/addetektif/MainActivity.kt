@@ -150,7 +150,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -160,6 +160,7 @@ class MainActivity : Activity() {
         when (tab) {
             0 -> tabStatus(a, u, running, beat, grace)
             1 -> tabSuspects(db, a)
+            2 -> tabSdk(db)
             else -> tabLog(db)
         }
         sv.post { sv.scrollTo(0, y) }
@@ -169,37 +170,47 @@ class MainActivity : Activity() {
     private fun tabStatus(a: Boolean, u: Boolean, running: Boolean, beat: Long, grace: Boolean) {
         root.addView(tv("AD DETEKTIF", 22f, C_GREEN, true))
         root.addView(
-            tv("Pemantau real-time iklan muncul tanpa dibuka", 12f, C_DIM, false)
+            tv("Pelacak iklan yang muncul tanpa dibuka", 12f, C_DIM, false)
                 .apply { setPadding(0, 0, 0, dp(14)) }
         )
 
         root.addView(card {
             when {
-                !a -> {
-                    addView(tv("○ Pemantauan mati — aktifkan Aksesibilitas di bawah", 12f, C_RED, true))
-                }
+                !a -> addView(tv("○ Pemantauan real-time MATI (aman untuk mBanking)", 12f, C_AMBER, true))
                 running -> {
-                    val lastStr = if (beat > 0L) fmt.format(Date(beat)) else "baru aktif"
-                    addView(tv("● Pemantauan berjalan · terakhir aktif $lastStr", 12f, C_GREEN, true))
+                    val left = ((AdAccessibilityService.deadline - System.currentTimeMillis()) / 60000L).coerceAtLeast(0L)
+                    addView(tv("● Memantau — mati otomatis ±$left menit lagi", 12f, C_GREEN, true))
+                    addView(tv("Matikan dulu sebelum membuka mBanking (aplikasi bank menolak berjalan saat Aksesibilitas aktif).", 10f, C_AMBER, false))
                 }
-                grace -> {
-                    addView(tv("… memeriksa layanan", 12f, C_DIM, false))
-                }
-                else -> {
-                    addView(
-                        tv(
-                            "○ Aksesibilitas aktif di pengaturan tapi layanan tidak berjalan (dimatikan sistem). Matikan lalu nyalakan lagi Aksesibilitas Ad Detektif.",
-                            12f,
-                            C_RED,
-                            true
-                        )
-                    )
-                }
+                grace -> addView(tv("… memeriksa layanan", 12f, C_DIM, false))
+                else -> addView(tv("○ Aksesibilitas tercentang di pengaturan tapi layanan tidak berjalan. Matikan lalu nyalakan lagi.", 12f, C_RED, true))
             }
-            addView(
-                btn("Buka pengaturan Aksesibilitas") { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
-                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
-            )
+            addView(tv("Durasi pantau (lalu mati sendiri):", 11f, C_DIM, false).apply { setPadding(0, dp(8), 0, dp(4)) })
+            val row = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            for ((m, t) in listOf(30 to "30 mnt", 120 to "2 jam", 360 to "6 jam")) {
+                row.addView(
+                    toggleBtn(t, AdAccessibilityService.durMin(this@MainActivity) == m) {
+                        AdAccessibilityService.setDurMin(this@MainActivity, m)
+                        refresh(true)
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2); marginEnd = dp(2) }
+                )
+            }
+            addView(row)
+            if (running) {
+                addView(
+                    btn("Matikan pemantauan sekarang") {
+                        try { AdAccessibilityService.instance?.disableSelf() } catch (_: Exception) {}
+                        h.postDelayed({ refresh(true) }, 700)
+                    },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                )
+            } else {
+                addView(
+                    btn("Mulai pantau (buka Aksesibilitas)") { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+                    LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+                )
+            }
         })
 
         root.addView(section("IZIN"))
@@ -217,11 +228,11 @@ class MainActivity : Activity() {
             root.addView(btn("Buka Info Aplikasi") { openAppInfo(packageName) })
         }
 
-        root.addView(section("RIWAYAT 24 JAM"))
-        root.addView(btn("Scan riwayat 24 jam") { startUsageScan() })
+        root.addView(section("RIWAYAT 72 JAM (TANPA LAYANAN)"))
+        root.addView(btn("Scan riwayat iklan") { startUsageScan() })
         root.addView(
             tv(
-                "Memeriksa aplikasi tanpa ikon launcher yang sempat muncul ke layar dalam 24 jam terakhir (butuh Akses Penggunaan).",
+                "Membaca riwayat Android: iklan SDK yang pernah tampil (beserta app yang sedang dipakai saat itu) dan app tanpa ikon. Tidak butuh layanan latar belakang. Butuh Akses Penggunaan.",
                 10f,
                 C_DIM,
                 false
@@ -261,7 +272,7 @@ class MainActivity : Activity() {
 
     // ===== TAB 1: TERSANGKA =====
     private fun tabSuspects(db: AdDb, a: Boolean) {
-        root.addView(btn("Scan riwayat 24 jam") { startUsageScan() })
+        root.addView(btn("Scan riwayat iklan") { startUsageScan() })
         root.addView(section("TERSANGKA (urut skor iklan SDK)"))
 
         val byPkg = db.summary().groupBy { it.pkg }
@@ -284,9 +295,9 @@ class MainActivity : Activity() {
             root.addView(
                 tv(
                     if (a) {
-                        "Belum ada iklan SDK yang tertangkap. Biarkan HP berjalan; saat iklan muncul, kembali ke sini. (Kejadian lain ada di tab LOG → Semua.)"
+                        "Belum ada iklan SDK. Tekan \"Scan riwayat iklan\" (butuh Akses Penggunaan) atau nyalakan pantau sementara di tab STATUS."
                     } else {
-                        "Aktifkan Aksesibilitas dulu agar pemantauan berjalan (tab STATUS)."
+                        "Tekan \"Scan riwayat iklan\" — tidak perlu Aksesibilitas."
                     },
                     12f,
                     C_DIM,
@@ -386,44 +397,88 @@ class MainActivity : Activity() {
         )
     }
 
-    // ---------- pemindaian riwayat 24 jam + radar ----------
+    // ===== TAB 2: SDK (pindai statis) =====
+    private fun tabSdk(db: AdDb) {
+        root.addView(btn("Pindai SDK iklan di semua aplikasi") { startSdkScan() })
+        root.addView(
+            tv("Membaca manifest tiap aplikasi (tanpa menjalankannya). Hanya membuktikan SDK iklan ADA, bukan bahwa iklannya tampil. Tanpa layanan latar belakang.", 10f, C_DIM, false)
+                .apply { setPadding(0, dp(6), 0, 0) }
+        )
+        val at = SdkScan.at(this)
+        val list = SdkScan.load(this)
+        root.addView(section("APLIKASI BERISI SDK IKLAN (${list.size})"))
+        if (at == 0L) {
+            root.addView(tv("Belum pernah dipindai. Ketuk tombol di atas.", 12f, C_DIM, false))
+            return
+        }
+        root.addView(tv("Dipindai ${fmt.format(Date(at))}", 10f, C_DIM, false).apply { setPadding(0, 0, 0, dp(6)) })
+        val seen = db.summary().filter { it.src == Core.AD_SDK }.associate { it.pkg to it.n }
+        for (x in list.take(80)) {
+            root.addView(card {
+                addView(tv(x.label, 14f, C_TEXT, true))
+                addView(tv(x.pkg, 10f, C_DIM, false))
+                addView(tv("SDK: ${x.sdks.joinToString(", ")}", 11f, C_CYAN, false))
+                val n = seen[x.pkg] ?: 0
+                if (n > 0) addView(tv("pernah tampil ×$n", 11f, C_RED, true))
+                setOnClickListener { openAppInfo(x.pkg) }
+                setOnLongClickListener { uninstallPkg(x.pkg); true }
+            })
+        }
+    }
+
+    // ---------- pemindaian + animasi radar ----------
     private fun startUsageScan() {
         if (!usageOn()) {
             toast("Aktifkan Akses Penggunaan dulu")
             open(Settings.ACTION_USAGE_ACCESS_SETTINGS)
             return
         }
+        runScan(
+            listOf("Membaca riwayat penggunaan 72 jam…", "Mencari activity SDK iklan…", "Menyusun hasil…"),
+            { Audit.scanUsage(this) }
+        ) { c ->
+            when {
+                c < 0 -> "Gagal membaca riwayat" to C_RED
+                c == 0 -> "✓ Selesai — tidak ada catatan baru" to C_GREEN
+                else -> "Selesai — $c catatan baru\n(lihat tab TERSANGKA dan LOG)" to C_AMBER
+            }
+        }
+    }
+
+    private fun startSdkScan() {
+        runScan(
+            listOf("Membaca daftar aplikasi terpasang…", "Memeriksa komponen iklan di manifest…", "Mencocokkan dengan daftar SDK…"),
+            { SdkScan.run(this).size }
+        ) { c ->
+            when {
+                c < 0 -> "Gagal memindai" to C_RED
+                c == 0 -> "✓ Tidak ada aplikasi dengan SDK iklan dikenal" to C_GREEN
+                else -> "Selesai — $c aplikasi memuat SDK iklan" to C_AMBER
+            }
+        }
+    }
+
+    private fun runScan(steps: List<String>, work: () -> Int, result: (Int) -> Pair<String, Int>) {
         if (scanning) return
         scanning = true
         scanPanel.visibility = View.VISIBLE
         scanStatus.setTextColor(C_GREEN)
-        val steps = listOf(
-            "Membaca riwayat penggunaan 24 jam…",
-            "Memeriksa ikon launcher tiap aplikasi…",
-            "Menyusun hasil…"
-        )
         scanStatus.text = steps[0]
         radar.start()
-        steps.drop(1).forEachIndexed { i, t ->
-            h.postDelayed({ if (scanning) scanStatus.text = t }, 1000L * (i + 1))
-        }
+        steps.drop(1).forEachIndexed { i, t -> h.postDelayed({ if (scanning) scanStatus.text = t }, 1000L * (i + 1)) }
         val t0 = System.currentTimeMillis()
         Thread {
-            val c = try { Audit.scanUsage(this) } catch (_: Exception) { -1 }
+            val c = try { work() } catch (_: Exception) { -1 }
             val wait = 2800L - (System.currentTimeMillis() - t0)
             if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
-            runOnUiThread { finishUsageScan(c) }
+            runOnUiThread { finishScan(c, result) }
         }.start()
     }
 
-    private fun finishUsageScan(c: Int) {
+    private fun finishScan(c: Int, result: (Int) -> Pair<String, Int>) {
         scanning = false
         radar.stop(if (c > 0) c else 0)
-        val (text, color) = when {
-            c < 0 -> "Gagal membaca riwayat" to C_RED
-            c == 0 -> "✓ Selesai — tidak ada aplikasi tanpa ikon yang baru" to C_GREEN
-            else -> "Selesai — $c catatan aplikasi tanpa ikon\n(lihat di tab LOG → Semua)" to C_AMBER
-        }
+        val (text, color) = result(c)
         scanStatus.setTextColor(color)
         scanStatus.text = text
         refresh(true)
@@ -433,7 +488,7 @@ class MainActivity : Activity() {
     // ---------- tab bar & helper UI ----------
     private fun buildTabs() {
         tabBar.removeAllViews()
-        val names = listOf("STATUS", "TERSANGKA", "LOG")
+        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG")
         names.forEachIndexed { i, nm ->
             val on = i == tab
             val b = Button(this).apply {

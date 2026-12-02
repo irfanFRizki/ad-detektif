@@ -39,23 +39,53 @@ object Audit {
         return out
     }
 
-    /** Pindai riwayat 24 jam (butuh Akses Penggunaan): aplikasi tanpa ikon launcher yang pernah tampil di layar. */
+    /**
+     * Pindai riwayat penggunaan 72 jam (butuh Akses Penggunaan; Android biasanya menyimpan beberapa hari saja):
+     * - activity milik SDK iklan yang pernah tampil -> AD_SDK, lengkap dengan konteks "saat memakai <app>" / "tanpa app dibuka"
+     * - aplikasi tanpa ikon launcher yang pernah tampil -> USAGE_HIDDEN
+     * Tidak butuh layanan latar belakang, jadi aman untuk mBanking.
+     */
     @Suppress("DEPRECATION")
     fun scanUsage(ctx: Context): Int {
         val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
         val end = System.currentTimeMillis()
-        val ev = usm.queryEvents(end - 24L * 3600_000L, end)
+        val ev = usm.queryEvents(end - 72L * 3600_000L, end)
         val e = UsageEvents.Event()
         val ign = Core.ignored(ctx)
         val pm = ctx.packageManager
+        val db = AdDb.get(ctx)
         var n = 0
+        var prevPkg = ""
+        var prevTs = 0L
+        var screenTs = 0L
         while (ev.hasNextEvent()) {
             ev.getNextEvent(e)
-            if (e.eventType != UsageEvents.Event.MOVE_TO_FOREGROUND) continue
+            val t = e.eventType
+            if (t == 15 || t == 18) {            // layar menyala / kunci dibuka
+                screenTs = e.timeStamp
+                prevPkg = ""
+                continue
+            }
+            if (t != UsageEvents.Event.MOVE_TO_FOREGROUND) continue
             val p = e.packageName ?: continue
+            val cls = e.className ?: ""
+            val sdk = Core.sdkName(cls)
+            if (sdk != null && p !in ign) {
+                val where = when {
+                    prevPkg.isEmpty() ->
+                        if (screenTs > 0 && e.timeStamp - screenTs < 20_000) "tepat setelah layar menyala/dibuka kunci (tanpa membuka app)"
+                        else "dari layar utama (tanpa app dibuka)"
+                    prevPkg == p -> "di dalam aplikasi itu sendiri"
+                    else -> "saat memakai ${Core.label(ctx, prevPkg)} (${(e.timeStamp - prevTs) / 1000} dtk sebelumnya)"
+                }
+                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.AD_SDK, "[SDK: $sdk] $cls — $where", 0)) n++
+                continue                           // iklan tidak mengubah "app yang sedang dipakai"
+            }
+            if (Core.isHome(ctx, p)) { prevPkg = ""; prevTs = e.timeStamp; continue }
             if (p in ign) continue
+            prevPkg = p; prevTs = e.timeStamp
             if (pm.getLaunchIntentForPackage(p) == null) {
-                if (AdDb.get(ctx).add(e.timeStamp, p, Core.label(ctx, p), Core.HIDDEN, e.className ?: "", 0)) n++
+                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.HIDDEN, cls, 0)) n++
             }
         }
         return n

@@ -2,24 +2,22 @@
 
 Pemantau real-time Android untuk melacak aplikasi yang memunculkan iklan secara tiba-tiba tanpa dibuka pengguna (iklan pop-up/interstitial, jendela melayang, toast, atau aplikasi tersembunyi tanpa ikon launcher).
 
-## Cara kerja
-1. **Aksesibilitas (`AdAccessibilityService`)** memantau kejadian jendela di perangkat:
-   - `BG_LAUNCH`: jendela aplikasi muncul ke depan tanpa interaksi sentuh/klik dalam 2,5 detik terakhir.
-   - `OVERLAY`: jendela sistem/melayang atau toast dari aplikasi lain.
-   - `AD_SDK`: activity milik SDK iklan dikenal (Google AdMob, Meta Audience Network, Unity Ads, AppLovin, Mintegral, Pangle, ironSource, dst.) beserta cuplikan teks pendek dari jendela iklan tersebut.
-2. **Riwayat Penggunaan (`Audit.scanUsage`)** memeriksa kejadian `MOVE_TO_FOREGROUND` dalam 24 jam terakhir untuk menemukan aplikasi tanpa ikon launcher (`USAGE_HIDDEN`).
-3. **Database lokal (`AdDb`)** menyimpan catatan kejadian secara lokal di SQLite (`ad.db`).
+## Cara kerja (3 lapis, ringan)
+1. **Riwayat penggunaan 72 jam (tanpa layanan latar belakang)** — membaca riwayat Android (Akses Penggunaan), mencari activity milik SDK iklan yang pernah tampil, dan mencatat **konteksnya**: "saat memakai <app>", "tepat setelah layar menyala", atau "dari layar utama (tanpa app dibuka)". Ini menjawab kasus iklan muncul sendiri atau saat membuka aplikasi lain, tanpa membuat HP panas dan tanpa mengganggu mBanking.
+2. **Pindai SDK statis** — membaca manifest semua aplikasi dan menampilkan yang memuat SDK iklan.
+3. **Pantau sementara (opsional)** — layanan Aksesibilitas real-time dengan **timer 30 mnt / 2 jam / 6 jam** lalu mati sendiri (`disableSelf`) + tombol matikan. Konfigurasi sudah dilangsingkan (tanpa `typeWindowContentChanged`). Matikan sebelum membuka mBanking.
 
-## Antarmuka (3 Tab)
-- **STATUS**: status layanan aksesibilitas, waktu aktif terakhir (*last beat*), izin Aksesibilitas & Akses Penggunaan, tombol ke pengaturan, pemindaian riwayat 24 jam, serta daftar aplikasi berizin melayang / tanpa ikon.
-- **TERSANGKA**: peringkat tersangka yang dihitung dari kejadian `AD_SDK`, menampilkan nama SDK iklan dan cuplikan terakhir. Ketuk untuk membuka Info Aplikasi; tahan untuk mencopot pemasangan.
-- **LOG**: riwayat kejadian dengan filter **Hanya iklan SDK** / **Semua** dan pewarnaan per jenis sumber.
+Riwayat Android hanya menyimpan beberapa hari, jadi pindai rutin lebih berguna daripada menunggu lama.
+
+## Antarmuka (4 Tab)
+STATUS (izin, pantau sementara, scan riwayat, audit) · TERSANGKA (peringkat iklan SDK + konteks) · SDK (pindai statis) · LOG.
 
 ## Privasi & Izin
 - `BIND_ACCESSIBILITY_SERVICE`: mendeteksi jendela/iklan yang muncul dan membaca cuplikan teks pendek hanya pada jendela iklan/melayang (tidak pada aplikasi biasa).
 - `PACKAGE_USAGE_STATS`: opsional, untuk pemindaian riwayat 24 jam aplikasi tanpa ikon launcher.
 - `QUERY_ALL_PACKAGES`: membaca label dan daftar aplikasi terpasang untuk audit lokal.
 - Tidak ada koneksi internet, tidak ada DNS check, tidak ada notifikasi, dan tidak ada watchdog job.
+- Aksesibilitas hanya aktif sementara; aplikasi bank sering menolak berjalan saat Aksesibilitas aktif.
 
 ## Build
 GitHub Actions (`.github/workflows/build.yml`) membangun APK tiap push ke `main`; tag `vX.Y.Z` membuat Release. Keystore tetap di `ci/ci.keystore` agar tanda tangan APK konsisten antar rilis.

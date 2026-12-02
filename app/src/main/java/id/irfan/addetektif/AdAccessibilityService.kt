@@ -1,6 +1,7 @@
 package id.irfan.addetektif
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Context
 import android.content.Intent
 import android.os.Handler
 import android.os.Looper
@@ -23,7 +24,15 @@ class AdAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile var alive = false
         @Volatile var lastBeat = 0L
+        @Volatile var deadline = 0L
+        @Volatile var instance: AdAccessibilityService? = null
+
+        fun durMin(ctx: Context): Int = ctx.getSharedPreferences("mon", Context.MODE_PRIVATE).getInt("dur", 30)
+        fun setDurMin(ctx: Context, m: Int) { ctx.getSharedPreferences("mon", Context.MODE_PRIVATE).edit().putInt("dur", m).apply() }
     }
+
+    // Pantau sementara: layanan mematikan dirinya sendiri agar HP tidak panas dan aplikasi bank bisa dibuka lagi.
+    private val stopper = Runnable { try { disableSelf() } catch (_: Exception) {} }
 
     private val tick = object : Runnable {
         override fun run() {
@@ -34,20 +43,31 @@ class AdAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         alive = true
+        instance = this
         lastBeat = System.currentTimeMillis()
+        val d = durMin(this) * 60_000L
+        deadline = lastBeat + d
+        main.removeCallbacks(stopper)
+        main.postDelayed(stopper, d)
         main.removeCallbacks(tick)
         main.postDelayed(tick, 60_000)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
         alive = false
+        instance = null
+        deadline = 0L
         main.removeCallbacks(tick)
+        main.removeCallbacks(stopper)
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         alive = false
+        instance = null
+        deadline = 0L
         main.removeCallbacks(tick)
+        main.removeCallbacks(stopper)
         super.onDestroy()
     }
 
@@ -56,6 +76,7 @@ class AdAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(e: AccessibilityEvent?) {
         e ?: return
         val now = System.currentTimeMillis()
+        if (deadline > 0L && now >= deadline) { try { disableSelf() } catch (_: Exception) {}; return }
         lastBeat = now
         when (e.eventType) {
             AccessibilityEvent.TYPE_VIEW_CLICKED,
