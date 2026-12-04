@@ -16,7 +16,8 @@ STATUS (izin, pantau sementara, scan riwayat, audit) · TERSANGKA (peringkat ikl
 - `BIND_ACCESSIBILITY_SERVICE`: mendeteksi jendela/iklan yang muncul dan membaca cuplikan teks pendek hanya pada jendela iklan/melayang (tidak pada aplikasi biasa).
 - `PACKAGE_USAGE_STATS`: opsional, untuk pemindaian riwayat 24 jam aplikasi tanpa ikon launcher.
 - `QUERY_ALL_PACKAGES`: membaca label dan daftar aplikasi terpasang untuk audit lokal.
-- Tidak ada koneksi internet, tidak ada DNS check, tidak ada notifikasi, dan tidak ada watchdog job.
+- Tab OPENWRT menghubungkan ke endpoint RemotWRT `adguard_querylog` untuk laporan manual; membutuhkan izin `INTERNET`. Kredensial dan cookie sesi disimpan terenkripsi Android Keystore. Data tetap lokal sampai pengguna memilih tujuan berbagi di Android Sharesheet.
+- Tidak ada DNS check otomatis, notifikasi, atau watchdog job.
 - Aksesibilitas hanya aktif sementara; aplikasi bank sering menolak berjalan saat Aksesibilitas aktif.
 
 ## Build

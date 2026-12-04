@@ -1,0 +1,131 @@
+package id.irfan.addetektif
+
+import android.content.Context
+import android.content.pm.PackageManager
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import org.json.JSONObject
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+internal data class QueryEntry(val time: Long, val host: String, val client: String, val reason: String, val upstream: String, val elapsedMs: Double)
+
+internal object AdGuard {
+    private const val PREFS = "openwrt_secure"
+    private const val KEY = "ad-detektif-openwrt"
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getKey(KEY, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(KeyGenParameterSpec.Builder(KEY, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
+        }
+    }
+
+    private fun crypt(input: ByteArray, encrypt: Boolean, iv: ByteArray? = null): Pair<ByteArray, ByteArray?> {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        if (encrypt) cipher.init(Cipher.ENCRYPT_MODE, secretKey()) else cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, requireNotNull(iv)))
+        val bytes = cipher.doFinal(input)
+        return if (encrypt) bytes to cipher.iv else bytes to null
+    }
+
+    private fun put(context: Context, name: String, value: String) {
+        val (bytes, iv) = crypt(value.toByteArray(), true)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(name, android.util.Base64.encodeToString(requireNotNull(iv) + bytes, android.util.Base64.NO_WRAP)).apply()
+    }
+
+    private fun get(context: Context, name: String): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null)?.let {
+        val raw = android.util.Base64.decode(it, android.util.Base64.NO_WRAP)
+        crypt(raw.copyOfRange(12, raw.size), false, raw.copyOfRange(0, 12)).first.toString(Charsets.UTF_8)
+    }
+
+    fun save(context: Context, baseUrl: String, username: String, password: String) {
+        val normalized = baseUrl.trim().trimEnd('/')
+        val parsed = URL(normalized)
+        require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null) { "URL harus HTTP/HTTPS tanpa kredensial tertanam" }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        put(context, "base", normalized); put(context, "user", username); put(context, "pass", password)
+        prefs.edit().remove("cookie").apply()
+    }
+
+    fun saved(context: Context, key: String) = get(context, key)
+
+    fun installedApps(context: Context): List<Pair<String, String>> = context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
+        .map { it.packageName to context.packageManager.getApplicationLabel(it).toString() }.sortedBy { it.second.lowercase() }
+
+    fun localIp(): String? = try {
+        DatagramSocket().use { socket -> socket.connect(InetAddress.getByName("192.0.2.1"), 9); socket.localAddress.hostAddress?.takeUnless { it == "0.0.0.0" } }
+    } catch (_: Exception) { null }
+
+    fun query(context: Context, limit: Int, search: String): List<QueryEntry> {
+        val base = requireNotNull(get(context, "base")) { "Atur koneksi OpenWrt terlebih dahulu" }
+        require(URL(base).protocol in listOf("http", "https")) { "URL tidak aman" }
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        var cookie = get(context, "cookie")
+        fun request(path: String, method: String = "GET", body: String? = null): HttpURLConnection {
+            val target = URL(base + path)
+            require(target.host.equals(URL(base).host, true) && target.protocol == URL(base).protocol) { "Redirect URL tidak diizinkan" }
+            val c = target.openConnection() as HttpURLConnection
+            c.instanceFollowRedirects = false
+            c.connectTimeout = 8000; c.readTimeout = 10000; c.requestMethod = method
+            if (!cookie.isNullOrBlank()) c.setRequestProperty("Cookie", cookie)
+            if (body != null) { c.doOutput = true; c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded"); c.outputStream.use { it.write(body.toByteArray()) } }
+            return c
+        }
+        fun verifiedStatus(): Boolean {
+            val status = request("/cgi-bin/luci/admin/services/remotbot/status")
+            return try {
+                if (status.responseCode != 200) false else {
+                    val body = status.inputStream.bufferedReader().use { it.readText() }
+                    body.trimStart().startsWith("{")
+                }
+            } finally { status.disconnect() }
+        }
+        var ok = verifiedStatus()
+        if (!ok) {
+            val login = request("/cgi-bin/luci/", "POST", "luci_username=${enc(get(context, "user") ?: "")}&luci_password=${enc(get(context, "pass") ?: "")}")
+            val cookies = login.headerFields.filterKeys { it.equals("Set-Cookie", true) }.values.flatten().map { it.substringBefore(';') }
+            val loginOk = try { login.responseCode in 200..399 } finally { login.disconnect() }
+            require(loginOk && cookies.isNotEmpty()) { "Login LuCI gagal" }
+            cookie = cookies.joinToString("; "); put(context, "cookie", cookie)
+            ok = verifiedStatus()
+            require(ok) { "Verifikasi RemotWRT gagal" }
+        }
+        val path = "/cgi-bin/luci/admin/services/remotbot/adguard_querylog?limit=$limit&search=${enc(search)}"
+        c = request(path)
+        val response = try { require(c.responseCode == 200) { "Query Log HTTP ${c.responseCode}" }; c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+        val json = JSONObject(response)
+        require(json.optBoolean("ok")) { "Query Log menolak permintaan" }
+        val entries = json.optJSONArray("entries") ?: org.json.JSONArray()
+        return (0 until entries.length()).mapNotNull { i ->
+            val item = entries.optJSONObject(i) ?: return@mapNotNull null
+            val question = item.optJSONObject("question")
+            QueryEntry(parseTime(item.opt("time")), question?.optString("host").orEmpty(), item.optString("client"), item.optString("reason"), item.optString("upstream"), item.optString("elapsedMs").toDoubleOrNull() ?: 0.0)
+        }
+    }
+
+    private fun parseTime(v: Any?): Long {
+        val text = v?.toString().orEmpty()
+        val numeric = text.toLongOrNull()
+        if (numeric != null) return if (numeric < 10_000_000_000L) numeric * 1000 else numeric
+        return try { Instant.parse(text).toEpochMilli() } catch (_: DateTimeParseException) {
+            try { OffsetDateTime.parse(text).toInstant().toEpochMilli() } catch (_: DateTimeParseException) { 0L }
+        }
+    }
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+}
