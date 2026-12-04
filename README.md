@@ -9,9 +9,10 @@ Pemantau real-time Android untuk melacak aplikasi yang memunculkan iklan secara 
 
 Riwayat Android hanya menyimpan beberapa hari, jadi pindai rutin lebih berguna daripada menunggu lama.
 
-## Antarmuka (4 Tab)
-STATUS (izin, pantau sementara, scan riwayat, audit) · TERSANGKA (peringkat iklan SDK + konteks) · SDK (pindai statis) · LOG.
+## Antarmuka (5 Tab)
+STATUS (izin, pantau sementara, scan riwayat, audit) · TERSANGKA (peringkat iklan SDK + konteks) · SDK (pindai statis) · LOG · OPENWRT (rekam manual Query Log).
 
+Di OPENWRT, masukkan IP/host router saja; aplikasi menambahkan `http://`. Setelah login LuCI dan Query Log berhasil diverifikasi, kredensial disembunyikan hingga pengguna memilih ubah/sambungkan ulang. Pilih app dan mulai rekaman manual sebelum membuka app. Laporan menampilkan entri Query Log dengan alasan non-blocked sebagai kemungkinan lolos dan alasan blocked sebagai kemungkinan diblok. Ini hanya korelasi berdasarkan IP klien dan waktu; tidak membuktikan app tertentu membuat permintaan DNS, dan alasan non-blocked tidak membuktikan koneksi berhasil.
 ## Cara memakai
 1. **Pasang APK** dari halaman [Releases](../../releases). Jika Play Protect memblokir, pilih "Tetap instal" (APK ditandatangani keystore CI, bukan Play Store).
 2. **Beri izin Akses Penggunaan** (tab STATUS → buka pengaturan → aktifkan Ad Detektif). Ini satu-satunya izin yang dibutuhkan untuk riwayat.

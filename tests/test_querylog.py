@@ -25,6 +25,21 @@ def match(entries, started_at_ms, ended_at_ms, client_ip=None):
     ]
 
 
+def normalize_router_url(value):
+    value = value.strip()
+    if not value or any(token in value for token in ("://", "/", "?", "#", "@")):
+        raise ValueError("IP/host only")
+    from urllib.parse import urlsplit
+    parsed = urlsplit("http://" + value)
+    if not parsed.hostname or parsed.path or parsed.query or parsed.fragment or parsed.username:
+        raise ValueError("Invalid router host")
+    return "http://" + parsed.netloc
+
+
+def is_blocked(reason):
+    return reason.lower().startswith("filtered") or "block" in reason.lower()
+
+
 def filter_apps(apps, query):
     term = query.strip().lower()
     return apps if not term else [
@@ -48,6 +63,19 @@ class QueryLogTest(unittest.TestCase):
         ]}))
         self.assertEqual(entries[0]["host"], "ads.example")
         self.assertEqual([e["host"] for e in match(entries, 1_000_000, 3_000_000, "192.168.1.5")], ["ads.example"])
+
+    def test_router_host_normalization_and_validation(self):
+        self.assertEqual(normalize_router_url(" 192.168.1.1:8080 "), "http://192.168.1.1:8080")
+        self.assertEqual(normalize_router_url("router.lan"), "http://router.lan")
+        for invalid in ("", "http://router", "router/path", "router?q=1", "user@router"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                normalize_router_url(invalid)
+
+    def test_allowed_classification_is_carefully_labeled(self):
+        self.assertTrue(is_blocked("FilteredBlackList"))
+        self.assertTrue(is_blocked("filtered"))
+        self.assertFalse(is_blocked("NotFilteredNotFound"))
+        self.assertFalse(is_blocked("allowed"))
 
     def test_rejected_wrapper(self):
         with self.assertRaises(ValueError):

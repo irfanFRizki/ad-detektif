@@ -54,6 +54,9 @@ class MainActivity : Activity() {
     private var auditAt = 0L
     private var selectedTarget = ""
     private var recordingSince = 0L
+    private var openWrtConnected = false
+    private var showOpenWrtCredentials = true
+    private var connectedRouterUrl = ""
     private val createdAt = System.currentTimeMillis()
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
     private val tick = object : Runnable {
@@ -68,6 +71,9 @@ class MainActivity : Activity() {
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
         tab = intent?.getIntExtra("tab", 4) ?: 4
+        openWrtConnected = AdGuard.isConnected(this)
+        connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
+        showOpenWrtCredentials = !openWrtConnected
         sv = ScrollView(this).apply { setBackgroundColor(C_BG) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -280,14 +286,38 @@ class MainActivity : Activity() {
     // ===== TAB OPENWRT: MANUAL QUERY LOG CAPTURE =====
     private fun tabOpenWrt() {
         root.addView(section("OPENWRT · ADGUARD QUERY LOG"))
-        val url = EditText(this).apply { hint = "URL router, contoh http://192.168.1.1"; setText(AdGuard.saved(this@MainActivity, "base")); setSingleLine(true) }
-        val username = EditText(this).apply { hint = "Username LuCI"; setText(AdGuard.saved(this@MainActivity, "user")); setSingleLine(true) }
-        val password = EditText(this).apply { hint = "Password LuCI"; inputType = 129; setText(AdGuard.saved(this@MainActivity, "pass")); setSingleLine(true) }
-        root.addView(url); root.addView(username); root.addView(password)
-        root.addView(btn("Simpan koneksi terenkripsi") {
-            try { AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString()); toast("Kredensial tersimpan terenkripsi") }
-            catch (e: Exception) { toast(e.message ?: "URL tidak valid") }
-        })
+        val savedUrl = AdGuard.saved(this, "base").orEmpty().removePrefix("http://").removePrefix("https://")
+        val url = EditText(this).apply { hint = "IP router, contoh 192.168.1.1"; setText(savedUrl); setSingleLine(true); isEnabled = !openWrtConnected }
+        root.addView(url)
+        if (showOpenWrtCredentials || !openWrtConnected) {
+            val username = EditText(this).apply { hint = "Username LuCI"; setText(AdGuard.saved(this@MainActivity, "user")); setSingleLine(true) }
+            val password = EditText(this).apply { hint = "Password LuCI"; inputType = 129; setText(AdGuard.saved(this@MainActivity, "pass")); setSingleLine(true) }
+            root.addView(username); root.addView(password)
+            root.addView(btn("Simpan & hubungkan") {
+                try {
+                    AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString())
+                    openWrtConnected = false
+                    AdGuard.setConnected(this, false)
+                    Thread {
+                        val connected = try { AdGuard.query(this, 1, ""); true } catch (_: Exception) { false }
+                        AdGuard.setConnected(this, connected)
+                        runOnUiThread {
+                            openWrtConnected = connected
+                            connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
+                            showOpenWrtCredentials = !connected
+                            toast(if (connected) "Terhubung ke OpenWrt" else "Koneksi OpenWrt gagal; periksa IP dan kredensial")
+                            refresh(true)
+                        }
+                    }.start()
+                } catch (e: Exception) { toast(e.message ?: "IP router tidak valid") }
+            })
+        } else {
+            root.addView(tv("● Terhubung ke OpenWrt · $connectedRouterUrl", 12f, C_GREEN, true))
+            root.addView(btn("Ubah koneksi / sambungkan ulang") { showOpenWrtCredentials = true; openWrtConnected = false; refresh(true) })
+        }
+        root.addView(tv("Masukkan IP/host saja (http:// ditambahkan otomatis). Query Log menunjukkan domain lolos/diblok untuk IP klien dan jendela rekaman; tidak bisa memastikan domain dipicu app tertentu.", 10f, C_DIM, false))
+        root.addView(section("SCAN MANUAL · DOMAIN LOLOS / TERBLOK"))
+        root.addView(tv("Pilih app, lalu mulai rekam dan gunakan app tersebut secara manual. Hentikan untuk membaca Query Log. Hasil berdasarkan klien+waktu; tidak membuktikan app sebagai penyebab DNS.", 10f, C_AMBER, false))
         root.addView(section("REKAM MANUAL"))
         val apps = AdGuard.installedApps(this)
         if (apps.isEmpty()) return
@@ -305,8 +335,7 @@ class MainActivity : Activity() {
             val pkg = if (recordingSince == 0L) filteredApps.getOrNull(spinner.selectedItemPosition)?.first else selectedTarget
             if (pkg == null) return@btn
             if (recordingSince == 0L) {
-                try { AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString()) }
-                catch (e: Exception) { toast(e.message ?: "URL tidak valid"); return@btn }
+                if (!openWrtConnected) { toast("Hubungkan ke OpenWrt terlebih dahulu"); return@btn }
                 selectedTarget = pkg; recordingSince = System.currentTimeMillis()
                 try { startActivity(packageManager.getLaunchIntentForPackage(pkg) ?: throw IllegalStateException("App tidak punya launcher")) }
                 catch (e: Exception) { recordingSince = 0L; toast(e.message ?: "Tidak bisa membuka app") }
@@ -323,12 +352,14 @@ class MainActivity : Activity() {
                             appendLine("Target: ${apps.firstOrNull { it.first == target }?.second ?: target} ($target)")
                             appendLine("Waktu mulai: ${fmt.format(Date(start))}")
                             appendLine("IP HP saat selesai: ${ip ?: "tidak tersedia"}")
+                            val blocked = relevant.filter { AdGuard.isBlockedReason(it.reason) }
+                            val passed = relevant.filterNot { AdGuard.isBlockedReason(it.reason) }
                             appendLine("Cocok waktu dan IP bila tersedia: ${relevant.size} dari ${entries.size} entri terbaru")
-                            appendLine("Entri blocked adalah indikasi saja; tidak membuktikan app target sebagai penyebab.")
+                            appendLine("Kemungkinan lolos (alasan bukan blocked/filter): ${passed.size}")
+                            appendLine("Kemungkinan diblok (alasan blocked/filter): ${blocked.size}")
+                            appendLine("Hasil hanya korelasi Query Log berdasarkan IP klien dan waktu; tidak membuktikan app target yang memicu DNS.")
                             if (relevant.isEmpty()) appendLine("Tidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
-                            if (relevant.any { it.reason.contains("block", true) || it.reason.contains("filter", true) }) appendLine("Ada entri dengan alasan yang mungkin menunjukkan pemblokiran (indikasi, bukan bukti sebab).")
-                            else appendLine("Tidak ada alasan pemblokiran yang dikenali di entri cocok.")
-                            appendLine("Detail Query Log:")
+                            appendLine("Detail Query Log (alasan non-blocked tidak selalu membuktikan koneksi berhasil):")
                             relevant.forEach { appendLine("${fmt.format(Date(it.time))} · ${it.host} · client=${it.client} · ${it.reason}") }
                         }
                         report
