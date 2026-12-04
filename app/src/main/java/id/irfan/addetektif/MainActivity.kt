@@ -2,6 +2,10 @@ package id.irfan.addetektif
 
 import android.app.Activity
 import android.app.AppOpsManager
+import android.content.ComponentName
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.ArrayAdapter
 import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -48,6 +52,8 @@ class MainActivity : Activity() {
     private var logAll = false
     private var audit: List<AuditApp>? = null
     private var auditAt = 0L
+    private var selectedTarget = ""
+    private var recordingSince = 0L
     private val createdAt = System.currentTimeMillis()
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
     private val tick = object : Runnable {
@@ -61,7 +67,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
-        tab = intent?.getIntExtra("tab", 0) ?: 0
+        tab = intent?.getIntExtra("tab", 4) ?: 4
         sv = ScrollView(this).apply { setBackgroundColor(C_BG) }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -150,7 +156,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -161,7 +167,8 @@ class MainActivity : Activity() {
             0 -> tabStatus(a, u, running, beat, grace)
             1 -> tabSuspects(db, a)
             2 -> tabSdk(db)
-            else -> tabLog(db)
+            3 -> tabLog(db)
+            else -> tabOpenWrt()
         }
         sv.post { sv.scrollTo(0, y) }
     }
@@ -268,6 +275,64 @@ class MainActivity : Activity() {
                 })
             }
         }
+    }
+
+    // ===== TAB OPENWRT: MANUAL QUERY LOG CAPTURE =====
+    private fun tabOpenWrt() {
+        root.addView(section("OPENWRT · ADGUARD QUERY LOG"))
+        val url = EditText(this).apply { hint = "URL router, contoh http://192.168.1.1"; setText(AdGuard.saved(this@MainActivity, "base")); setSingleLine(true) }
+        val username = EditText(this).apply { hint = "Username LuCI"; setText(AdGuard.saved(this@MainActivity, "user")); setSingleLine(true) }
+        val password = EditText(this).apply { hint = "Password LuCI"; inputType = 129; setText(AdGuard.saved(this@MainActivity, "pass")); setSingleLine(true) }
+        root.addView(url); root.addView(username); root.addView(password)
+        root.addView(btn("Simpan koneksi terenkripsi") {
+            try { AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString()); toast("Kredensial tersimpan terenkripsi") }
+            catch (e: Exception) { toast(e.message ?: "URL tidak valid") }
+        })
+        root.addView(section("REKAM MANUAL"))
+        val apps = AdGuard.installedApps(this)
+        if (apps.isEmpty()) return
+        val spinner = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, apps.map { it.second }) }
+        root.addView(spinner)
+        root.addView(tv("Pilih app, mulai rekam, buka app target, lalu kembali dan hentikan. Query log hanya indikasi DNS, bukan bukti bahwa target app menyebabkannya.", 10f, C_DIM, false))
+        root.addView(btn(if (recordingSince == 0L) "Mulai rekam & buka app" else "Selesai — ambil Query Log") {
+            val pkg = apps.getOrNull(spinner.selectedItemPosition)?.first ?: return@btn
+            if (recordingSince == 0L) {
+                try { AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString()) }
+                catch (e: Exception) { toast(e.message ?: "URL tidak valid"); return@btn }
+                selectedTarget = pkg; recordingSince = System.currentTimeMillis()
+                try { startActivity(packageManager.getLaunchIntentForPackage(pkg) ?: throw IllegalStateException("App tidak punya launcher")) }
+                catch (e: Exception) { recordingSince = 0L; toast(e.message ?: "Tidak bisa membuka app") }
+            } else {
+                val start = recordingSince; val target = selectedTarget
+                recordingSince = 0L
+                Thread {
+                    val result = try {
+                        val entries = AdGuard.query(this, 1000, "")
+                        val ip = AdGuard.localIp()
+                        val relevant = entries.filter { it.time in (start - 5000)..(System.currentTimeMillis() + 5000) && ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
+                        val report = buildString {
+                            appendLine("Ad Detektif · laporan AdGuard Query Log")
+                            appendLine("Target: ${apps.firstOrNull { it.first == target }?.second ?: target} ($target)")
+                            appendLine("Waktu mulai: ${fmt.format(Date(start))}")
+                            appendLine("IP HP saat selesai: ${ip ?: "tidak tersedia"}")
+                            appendLine("Cocok waktu dan IP bila tersedia: ${relevant.size} dari ${entries.size} entri terbaru")
+                            appendLine("Entri blocked adalah indikasi saja; tidak membuktikan app target sebagai penyebab.")
+                            if (relevant.isEmpty()) appendLine("Tidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
+                            if (relevant.any { it.reason.contains("block", true) || it.reason.contains("filter", true) }) appendLine("Ada entri dengan alasan yang mungkin menunjukkan pemblokiran (indikasi, bukan bukti sebab).")
+                            else appendLine("Tidak ada alasan pemblokiran yang dikenali di entri cocok.")
+                            appendLine("Detail Query Log:")
+                            relevant.forEach { appendLine("${fmt.format(Date(it.time))} · ${it.host} · client=${it.client} · ${it.reason}") }
+                        }
+                        report
+                    } catch (e: Exception) { "Gagal mengambil Query Log: ${e.message ?: e.javaClass.simpleName}" }
+                    runOnUiThread {
+                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, result)
+                        startActivity(Intent.createChooser(share, "Bagikan laporan"))
+                    }
+                }.start()
+                refresh(true)
+            }
+        })
     }
 
     // ===== TAB 1: TERSANGKA =====
@@ -488,7 +553,7 @@ class MainActivity : Activity() {
     // ---------- tab bar & helper UI ----------
     private fun buildTabs() {
         tabBar.removeAllViews()
-        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG")
+        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG", "OPENWRT")
         names.forEachIndexed { i, nm ->
             val on = i == tab
             val b = Button(this).apply {
