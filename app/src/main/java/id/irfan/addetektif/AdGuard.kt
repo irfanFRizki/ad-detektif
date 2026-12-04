@@ -107,8 +107,8 @@ internal object AdGuard {
             require(ok) { "Verifikasi RemotWRT gagal" }
         }
         val path = "/cgi-bin/luci/admin/services/remotbot/adguard_querylog?limit=$limit&search=${enc(search)}"
-        c = request(path)
-        val response = try { require(c.responseCode == 200) { "Query Log HTTP ${c.responseCode}" }; c.inputStream.bufferedReader().use { it.readText() } } finally { c.disconnect() }
+        val queryRequest = request(path)
+        val response = try { require(queryRequest.responseCode == 200) { "Query Log HTTP ${queryRequest.responseCode}" }; queryRequest.inputStream.bufferedReader().use { it.readText() } } finally { queryRequest.disconnect() }
         val json = JSONObject(response)
         require(json.optBoolean("ok")) { "Query Log menolak permintaan" }
         val entries = json.optJSONArray("entries") ?: org.json.JSONArray()
