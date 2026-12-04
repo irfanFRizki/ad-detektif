@@ -55,13 +55,34 @@ internal object AdGuard {
     }
 
     fun save(context: Context, baseUrl: String, username: String, password: String) {
-        val normalized = baseUrl.trim().trimEnd('/')
+        val normalized = normalizeBaseUrl(baseUrl)
         val parsed = URL(normalized)
         require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null && parsed.path in listOf("", "/") && parsed.query == null && parsed.ref == null) { "URL harus berupa origin HTTP/HTTPS tanpa kredensial" }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         put(context, "base", normalized); put(context, "user", username); put(context, "pass", password)
         prefs.edit().remove("cookie").apply()
     }
+
+    internal fun normalizeBaseUrl(input: String): String {
+        val value = input.trim()
+        require(value.isNotEmpty()) { "Masukkan IP atau host router" }
+        require(!value.contains("://") && !value.contains('/') && !value.contains('?') && !value.contains('#') && !value.contains('@')) {
+            "Masukkan IP/host saja, tanpa skema atau path"
+        }
+        val parsed = URL("http://$value")
+        require(parsed.host.isNotBlank() && parsed.userInfo == null && parsed.path in listOf("", "/") && parsed.query == null && parsed.ref == null) {
+            "IP atau host tidak valid"
+        }
+        return "http://${parsed.authority}"
+    }
+
+    internal fun isBlockedReason(reason: String): Boolean = reason.startsWith("Filtered", true) || reason.contains("block", true)
+
+    fun setConnected(context: Context, connected: Boolean) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean("connected", connected).apply()
+    }
+
+    fun isConnected(context: Context): Boolean = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("connected", false)
 
     fun saved(context: Context, key: String) = get(context, key)
 
