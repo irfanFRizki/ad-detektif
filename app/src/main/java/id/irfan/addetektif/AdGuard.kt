@@ -68,6 +68,13 @@ internal object AdGuard {
     fun installedApps(context: Context): List<Pair<String, String>> = context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)
         .map { it.packageName to context.packageManager.getApplicationLabel(it).toString() }.sortedBy { it.second.lowercase() }
 
+    fun filterApps(apps: List<Pair<String, String>>, query: String): List<Pair<String, String>> {
+        val term = query.trim().lowercase()
+        return if (term.isEmpty()) apps else apps.filter { (pkg, name) ->
+            name.lowercase().contains(term) || pkg.lowercase().contains(term)
+        }
+    }
+
     fun localIp(): String? = try {
         DatagramSocket().use { socket -> socket.connect(InetAddress.getByName("192.0.2.1"), 9); socket.localAddress.hostAddress?.takeUnless { it == "0.0.0.0" } }
     } catch (_: Exception) { null }
