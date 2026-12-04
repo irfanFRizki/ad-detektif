@@ -181,7 +181,7 @@ internal object AdGuard {
             QueryEntry(
                 time = parseTime(item.opt("time")),
                 host = QueryLogDomains.questionHost(question),
-                ruleDomain = QueryLogDomains.ruleDomain(ruleText),
+                ruleDomain = if (isBlockedReason(item.optString("reason"))) QueryLogDomains.ruleDomain(ruleText) else "",
                 type = (question as? JSONObject)?.let { q -> q.keys().asSequence().firstOrNull { it.equals("type", true) }?.let(q::optString) }.orEmpty(),
                 client = item.optString("client"),
                 reason = item.optString("reason"),
