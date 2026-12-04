@@ -19,7 +19,10 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal data class QueryEntry(val time: Long, val host: String, val client: String, val reason: String, val upstream: String, val elapsedMs: Double)
+internal data class QueryEntry(
+    val time: Long, val host: String, val type: String, val client: String, val reason: String,
+    val rules: String, val serviceName: String, val upstream: String, val status: String, val elapsedMs: Double
+)
 
 internal object AdGuard {
     private const val PREFS = "openwrt_secure"
@@ -147,7 +150,26 @@ internal object AdGuard {
         return (0 until entries.length()).mapNotNull { i ->
             val item = entries.optJSONObject(i) ?: return@mapNotNull null
             val question = item.optJSONObject("question")
-            QueryEntry(parseTime(item.opt("time")), question?.optString("host").orEmpty(), item.optString("client"), item.optString("reason"), item.optString("upstream"), item.optString("elapsedMs").toDoubleOrNull() ?: 0.0)
+            val rules = item.optJSONArray("rules")?.let { array ->
+                (0 until array.length()).mapNotNull { index ->
+                    val rule = array.optJSONObject(index) ?: return@mapNotNull null
+                    listOf(rule.optString("text"), rule.optString("filter", rule.optString("filter_id")))
+                        .filter { it.isNotBlank() && it != "null" }.distinct().joinToString(" · ")
+                        .ifBlank { rule.toString() }
+                }.joinToString("; ")
+            }.orEmpty()
+            QueryEntry(
+                time = parseTime(item.opt("time")),
+                host = question?.optString("host").orEmpty(),
+                type = question?.optString("type").orEmpty(),
+                client = item.optString("client"),
+                reason = item.optString("reason"),
+                rules = rules,
+                serviceName = item.optString("service_name"),
+                upstream = item.optString("upstream"),
+                status = item.optString("status"),
+                elapsedMs = item.optString("elapsedMs").toDoubleOrNull() ?: 0.0
+            )
         }
     }
 
