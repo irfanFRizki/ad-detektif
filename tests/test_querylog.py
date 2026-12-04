@@ -1,4 +1,5 @@
 import json
+import re
 import unittest
 
 
@@ -46,6 +47,23 @@ def is_blocked(reason):
     return reason.lower().startswith("filtered") or "block" in reason.lower()
 
 
+def rule_domain(rule):
+    for candidate in rule.split("; "):
+        if "@@" in candidate:
+            continue
+        match = re.search(r"\|\|([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)\^", candidate, re.I)
+        if not match:
+            match = re.search(r"(?im)^\s*(?:0\.0\.0\.0|127\.0\.0\.1)\s+([a-z0-9_-]+(?:\.[a-z0-9_-]+)+)(?:\s|$)", candidate)
+        if match:
+            return match.group(1)
+    return ""
+
+
+def rendered_domain(host, rules):
+    target = rule_domain(rules)
+    return host or (f"{target} (dari rule)" if target else "—")
+
+
 def filter_apps(apps, query):
     term = query.strip().lower()
     return apps if not term else [
@@ -54,6 +72,28 @@ def filter_apps(apps, query):
 
 
 class QueryLogTest(unittest.TestCase):
+    def test_actual_report_values_have_rule_domain_only_provenance(self):
+        records = (
+            ("FilteredBlackList", "0.0.0.0 c.amazon-adsystem.com", "c.amazon-adsystem.com (dari rule)"),
+            ("FilteredBlackList", "||mads.amazon-adsystem.com^", "mads.amazon-adsystem.com (dari rule)"),
+            ("FilteredBlackList", "||pangle.io^", "pangle.io (dari rule)"),
+            ("FilteredBlackList", "||applovin.com^", "applovin.com (dari rule)"),
+            ("FilteredBlackList", "||googleads.g.doubleclick.net^", "googleads.g.doubleclick.net (dari rule)"),
+            ("NotFilteredWhiteList", "@@||googleapis.com^$important", "—"),
+        )
+        for reason, rule, expected in records:
+            with self.subTest(reason=reason, rule=rule):
+                self.assertEqual(rendered_domain("", rule), expected)
+        self.assertEqual(rendered_domain("api.example", "||applovin.com^"), "api.example")
+        self.assertEqual(rendered_domain("", "||applovin.com^"), "applovin.com (dari rule)")
+        self.assertNotEqual(rendered_domain("", "||applovin.com^"), "applovin.com")
+        self.assertEqual(rule_domain("127.0.0.1 ads.example test"), "ads.example")
+        self.assertEqual(rule_domain("@@||googleapis.com^$important; ||pangle.io^"), "pangle.io")
+        self.assertFalse(is_blocked("NotFilteredWhiteList"))
+        self.assertTrue(is_blocked("FilteredBlackList"))
+        self.assertEqual(rendered_domain("", ""), "—")
+
+
     def test_installed_app_filter_matches_name_and_package_case_insensitively(self):
         apps = [("com.example.browser", "Example Browser"), ("org.chat", "Chat")]
         self.assertEqual(filter_apps(apps, "  EXAMPLE "), [apps[0]])

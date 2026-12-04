@@ -383,11 +383,12 @@ class MainActivity : Activity() {
                             appendLine()
                             appendLine("## Entri DNS")
                             appendLine()
-                            appendLine("| Waktu | Domain | Tipe | Client | Reason | Rule | Service | Upstream | Status | ms |")
+                            appendLine("| Waktu | Domain (query / target rule) | Tipe | Client | Reason | Rule | Service | Upstream | Status | ms |")
                             appendLine("|---|---|---|---|---|---|---|---|---|---:|")
                             relevant.forEach { entry ->
                                 fun cell(value: String) = value.replace("|", "\\|").replace("\n", " ").replace("\r", " ").ifBlank { "—" }
-                                appendLine("| ${fmt.format(Date(entry.time))} | ${cell(entry.host)} | ${cell(entry.type)} | ${cell(entry.client)} | ${cell(entry.reason)} | ${cell(entry.rules)} | ${cell(entry.serviceName)} | ${cell(entry.upstream)} | ${cell(entry.status)} | ${entry.elapsedMs} |")
+                                val domain = entry.host.ifBlank { entry.ruleDomain.takeIf { it.isNotBlank() }?.let { "$it (dari rule)" }.orEmpty() }
+                                appendLine("| ${fmt.format(Date(entry.time))} | ${cell(domain)} | ${cell(entry.type)} | ${cell(entry.client)} | ${cell(entry.reason)} | ${cell(entry.rules)} | ${cell(entry.serviceName)} | ${cell(entry.upstream)} | ${cell(entry.status)} | ${entry.elapsedMs} |")
                             }
                         }
                     } catch (e: Exception) { "# Gagal mengambil Query Log\n\n${e.message ?: e.javaClass.simpleName}" }
