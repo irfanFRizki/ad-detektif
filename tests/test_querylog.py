@@ -25,7 +25,21 @@ def match(entries, started_at_ms, ended_at_ms, client_ip=None):
     ]
 
 
+def filter_apps(apps, query):
+    term = query.strip().lower()
+    return apps if not term else [
+        app for app in apps if term in app[0].lower() or term in app[1].lower()
+    ]
+
+
 class QueryLogTest(unittest.TestCase):
+    def test_installed_app_filter_matches_name_and_package_case_insensitively(self):
+        apps = [("com.example.browser", "Example Browser"), ("org.chat", "Chat")]
+        self.assertEqual(filter_apps(apps, "  EXAMPLE "), [apps[0]])
+        self.assertEqual(filter_apps(apps, "ORG.CH"), [apps[1]])
+        self.assertEqual(filter_apps(apps, "no-match"), [])
+        self.assertEqual(filter_apps(apps, "  "), apps)
+
     def test_wrapper_parsing_and_time_client_filter(self):
         entries = parse_querylog(json.dumps({"ok": True, "entries": [
             {"time": 2000, "question": {"host": "ads.example", "type": "A"}, "client": "192.168.1.5", "reason": "blocked"},

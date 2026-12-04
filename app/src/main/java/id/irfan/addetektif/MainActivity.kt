@@ -291,11 +291,19 @@ class MainActivity : Activity() {
         root.addView(section("REKAM MANUAL"))
         val apps = AdGuard.installedApps(this)
         if (apps.isEmpty()) return
-        val spinner = Spinner(this).apply { adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, apps.map { it.second }) }
+        val search = EditText(this).apply { hint = "Cari nama app atau package ID"; setSingleLine(true) }
+        val spinner = Spinner(this)
+        var filteredApps = apps
+        fun updateAppOptions(query: String) {
+            filteredApps = AdGuard.filterApps(apps, query)
+            spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, filteredApps.map { "${it.second} (${it.first})" })
+        }
+        updateAppOptions("")
+        root.addView(search)
         root.addView(spinner)
-        root.addView(tv("Pilih app, mulai rekam, buka app target, lalu kembali dan hentikan. Query log hanya indikasi DNS, bukan bukti bahwa target app menyebabkannya.", 10f, C_DIM, false))
-        root.addView(btn(if (recordingSince == 0L) "Mulai rekam & buka app" else "Selesai — ambil Query Log") {
-            val pkg = apps.getOrNull(spinner.selectedItemPosition)?.first ?: return@btn
+        val targetButton = btn(if (recordingSince == 0L) "Mulai rekam & buka app" else "Selesai — ambil Query Log") {
+            val pkg = if (recordingSince == 0L) filteredApps.getOrNull(spinner.selectedItemPosition)?.first else selectedTarget
+            if (pkg == null) return@btn
             if (recordingSince == 0L) {
                 try { AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString()) }
                 catch (e: Exception) { toast(e.message ?: "URL tidak valid"); return@btn }
@@ -332,6 +340,20 @@ class MainActivity : Activity() {
                 }.start()
                 refresh(true)
             }
+        }
+        root.addView(tv("Pilih app, mulai rekam, buka app target, lalu kembali dan hentikan. Query log hanya indikasi DNS, bukan bukti bahwa target app menyebabkannya.", 10f, C_DIM, false))
+        root.addView(targetButton)
+        val recording = recordingSince != 0L
+        search.isEnabled = !recording
+        spinner.isEnabled = !recording
+        targetButton.isEnabled = recording || filteredApps.isNotEmpty()
+        search.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                updateAppOptions(s?.toString().orEmpty())
+                targetButton.isEnabled = recordingSince != 0L || filteredApps.isNotEmpty()
+            }
+            override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
     }
 
