@@ -21,7 +21,7 @@ def match(entries, started_at_ms, ended_at_ms, client_ip=None):
     return [
         entry for entry in entries
         if started_at_ms - 5000 <= entry["time"] <= ended_at_ms + 5000
-        and (not client_ip or client_ip in entry["client"])
+        and (client_ip is None or entry["client"] == client_ip or entry["client"].startswith(f"{client_ip}:"))
     ]
 
 
@@ -38,6 +38,10 @@ class QueryLogTest(unittest.TestCase):
     def test_rejected_wrapper(self):
         with self.assertRaises(ValueError):
             parse_querylog('{"ok":false,"entries":[]}')
+
+    def test_client_match_is_not_substring(self):
+        entries = [{"time": 2000, "client": "192.168.1.50"}, {"time": 2000, "client": "192.168.1.5"}]
+        self.assertEqual(match(entries, 0, 3000, "192.168.1.5"), [entries[1]])
 
 
 if __name__ == "__main__":

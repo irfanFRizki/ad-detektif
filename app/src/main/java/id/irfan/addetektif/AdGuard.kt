@@ -57,7 +57,7 @@ internal object AdGuard {
     fun save(context: Context, baseUrl: String, username: String, password: String) {
         val normalized = baseUrl.trim().trimEnd('/')
         val parsed = URL(normalized)
-        require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null) { "URL harus HTTP/HTTPS tanpa kredensial tertanam" }
+        require(parsed.protocol in listOf("http", "https") && parsed.host.isNotBlank() && parsed.userInfo == null && parsed.path in listOf("", "/") && parsed.query == null && parsed.ref == null) { "URL harus berupa origin HTTP/HTTPS tanpa kredensial" }
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         put(context, "base", normalized); put(context, "user", username); put(context, "pass", password)
         prefs.edit().remove("cookie").apply()
@@ -99,7 +99,11 @@ internal object AdGuard {
         var ok = verifiedStatus()
         if (!ok) {
             val login = request("/cgi-bin/luci/", "POST", "luci_username=${enc(get(context, "user") ?: "")}&luci_password=${enc(get(context, "pass") ?: "")}")
-            val cookies = login.headerFields.filterKeys { it.equals("Set-Cookie", true) }.values.flatten().map { it.substringBefore(';') }
+            val cookies = login.headerFields.entries
+                .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+                .flatMap { it.value.orEmpty() }
+                .map { it.substringBefore(';').trim() }
+                .filter { it.contains('=') && it.substringBefore('=').isNotBlank() }
             val loginOk = try { login.responseCode in 200..399 } finally { login.disconnect() }
             require(loginOk && cookies.isNotEmpty()) { "Login LuCI gagal" }
             cookie = cookies.joinToString("; "); put(context, "cookie", cookie)

@@ -309,7 +309,7 @@ class MainActivity : Activity() {
                     val result = try {
                         val entries = AdGuard.query(this, 1000, "")
                         val ip = AdGuard.localIp()
-                        val relevant = entries.filter { it.time in (start - 5000)..(System.currentTimeMillis() + 5000) && (ip == null || it.client.contains(ip)) }
+                        val relevant = entries.filter { it.time in (start - 5000)..(System.currentTimeMillis() + 5000) && ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
                         val report = buildString {
                             appendLine("Ad Detektif · laporan AdGuard Query Log")
                             appendLine("Target: ${apps.firstOrNull { it.first == target }?.second ?: target} ($target)")
