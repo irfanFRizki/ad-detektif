@@ -10,8 +10,14 @@ def parse_querylog(payload):
         {
             "time": int(entry["time"]) * (1000 if int(entry["time"]) < 10_000_000_000 else 1),
             "host": entry.get("question", {}).get("host", ""),
+            "type": entry.get("question", {}).get("type", ""),
             "client": entry.get("client", ""),
             "reason": entry.get("reason", ""),
+            "rules": entry.get("rules", []),
+            "service_name": entry.get("service_name", ""),
+            "upstream": entry.get("upstream", ""),
+            "status": entry.get("status", ""),
+            "elapsedMs": entry.get("elapsedMs", "0"),
         }
         for entry in data.get("entries", [])
     ]
@@ -63,6 +69,22 @@ class QueryLogTest(unittest.TestCase):
         ]}))
         self.assertEqual(entries[0]["host"], "ads.example")
         self.assertEqual([e["host"] for e in match(entries, 1_000_000, 3_000_000, "192.168.1.5")], ["ads.example"])
+
+    def test_parser_preserves_dns_and_rule_details_for_report(self):
+        entries = parse_querylog(json.dumps({"ok": True, "entries": [{
+            "time": 2_000, "question": {"host": "ads.example", "type": "A"},
+            "client": "192.168.1.5", "reason": "FilteredBlackList",
+            "rules": [{"text": "||ads.example^", "filter": "Filter 1"}],
+            "service_name": "Ads", "upstream": "https://dns.example/dns-query",
+            "status": "NOERROR", "elapsedMs": "2.5",
+        }]}))
+        self.assertEqual(entries[0]["host"], "ads.example")
+        self.assertEqual(entries[0]["type"], "A")
+        self.assertEqual(entries[0]["rules"][0]["text"], "||ads.example^")
+        self.assertEqual(entries[0]["service_name"], "Ads")
+        self.assertEqual(entries[0]["upstream"], "https://dns.example/dns-query")
+        self.assertEqual(entries[0]["status"], "NOERROR")
+        self.assertEqual(entries[0]["elapsedMs"], "2.5")
 
     def test_router_host_normalization_and_validation(self):
         self.assertEqual(normalize_router_url(" 192.168.1.1:8080 "), "http://192.168.1.1:8080")

@@ -36,6 +36,7 @@ class MainActivity : Activity() {
         private const val C_AMBER = 0xFFFFB84D.toInt()
         private const val C_TEXT = 0xFFE6EDE8.toInt()
         private const val C_DIM = 0xFF7B8A80.toInt()
+        private const val REQUEST_SAVE_REPORT = 47
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -57,6 +58,7 @@ class MainActivity : Activity() {
     private var openWrtConnected = false
     private var showOpenWrtCredentials = true
     private var connectedRouterUrl = ""
+    private var pendingMarkdownReport: String? = null
     private val createdAt = System.currentTimeMillis()
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
     private val tick = object : Runnable {
@@ -108,6 +110,21 @@ class MainActivity : Activity() {
         outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
         outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
         setContentView(outer)
+    }
+
+    @Deprecated("Deprecated in Android API; used for the system document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_SAVE_REPORT || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.openOutputStream(uri)?.bufferedWriter(Charsets.UTF_8)?.use { writer ->
+                writer.write(pendingMarkdownReport ?: return)
+            } ?: throw IllegalStateException("Tidak bisa membuka file tujuan")
+            toast("Laporan Markdown tersimpan")
+        } catch (e: Exception) {
+            toast("Gagal menyimpan laporan: ${e.message ?: e.javaClass.simpleName}")
+        }
     }
 
     override fun onNewIntent(intent: Intent?) {
@@ -347,26 +364,48 @@ class MainActivity : Activity() {
                         val entries = AdGuard.query(this, 1000, "")
                         val ip = AdGuard.localIp()
                         val relevant = entries.filter { it.time in (start - 5000)..(System.currentTimeMillis() + 5000) && ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
-                        val report = buildString {
-                            appendLine("Ad Detektif · laporan AdGuard Query Log")
-                            appendLine("Target: ${apps.firstOrNull { it.first == target }?.second ?: target} ($target)")
-                            appendLine("Waktu mulai: ${fmt.format(Date(start))}")
-                            appendLine("IP HP saat selesai: ${ip ?: "tidak tersedia"}")
+                        buildString {
+                            appendLine("# Ad Detektif · laporan AdGuard Query Log")
+                            appendLine()
+                            appendLine("- **Target app:** ${apps.firstOrNull { it.first == target }?.second ?: target} (`$target`)")
+                            appendLine("- **Mulai rekam:** ${fmt.format(Date(start))}")
+                            appendLine("- **Selesai ambil log:** ${fmt.format(Date())}")
+                            appendLine("- **IP HP saat selesai:** ${ip ?: "tidak tersedia"}")
+                            appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; log di luar jendela ini tidak termasuk)")
                             val blocked = relevant.filter { AdGuard.isBlockedReason(it.reason) }
                             val passed = relevant.filterNot { AdGuard.isBlockedReason(it.reason) }
-                            appendLine("Cocok waktu dan IP bila tersedia: ${relevant.size} dari ${entries.size} entri terbaru")
-                            appendLine("Kemungkinan lolos (alasan bukan blocked/filter): ${passed.size}")
-                            appendLine("Kemungkinan diblok (alasan blocked/filter): ${blocked.size}")
-                            appendLine("Hasil hanya korelasi Query Log berdasarkan IP klien dan waktu; tidak membuktikan app target yang memicu DNS.")
-                            if (relevant.isEmpty()) appendLine("Tidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
-                            appendLine("Detail Query Log (alasan non-blocked tidak selalu membuktikan koneksi berhasil):")
-                            relevant.forEach { appendLine("${fmt.format(Date(it.time))} · ${it.host} · client=${it.client} · ${it.reason}") }
+                            appendLine("- **Cocok waktu dan IP:** ${relevant.size} dari ${entries.size} entri")
+                            appendLine("- **Kemungkinan lolos:** ${passed.size}")
+                            appendLine("- **Kemungkinan diblokir:** ${blocked.size}")
+                            appendLine()
+                            appendLine("> Korelasi hanya berdasarkan IP klien dan waktu; tidak membuktikan app target memicu DNS. Alasan non-blocked tidak membuktikan koneksi berhasil.")
+                            if (relevant.isEmpty()) appendLine("\nTidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
+                            appendLine()
+                            appendLine("## Entri DNS")
+                            appendLine()
+                            appendLine("| Waktu | Domain | Tipe | Client | Reason | Rule | Service | Upstream | Status | ms |")
+                            appendLine("|---|---|---|---|---|---|---|---|---|---:|")
+                            relevant.forEach { entry ->
+                                fun cell(value: String) = value.replace("|", "\\|").replace("\n", " ").replace("\r", " ").ifBlank { "—" }
+                                appendLine("| ${fmt.format(Date(entry.time))} | ${cell(entry.host)} | ${cell(entry.type)} | ${cell(entry.client)} | ${cell(entry.reason)} | ${cell(entry.rules)} | ${cell(entry.serviceName)} | ${cell(entry.upstream)} | ${cell(entry.status)} | ${entry.elapsedMs} |")
+                            }
                         }
-                        report
-                    } catch (e: Exception) { "Gagal mengambil Query Log: ${e.message ?: e.javaClass.simpleName}" }
+                    } catch (e: Exception) { "# Gagal mengambil Query Log\n\n${e.message ?: e.javaClass.simpleName}" }
                     runOnUiThread {
-                        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, result)
-                        startActivity(Intent.createChooser(share, "Bagikan laporan"))
+                        pendingMarkdownReport = result
+                        root.addView(section("LAPORAN MARKDOWN"))
+                        root.addView(tv("Laporan ${result.length} karakter siap. Simpan sebagai .md atau bagikan teks.", 11f, C_TEXT, false))
+                        root.addView(btn("Simpan laporan .md") {
+                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "text/markdown"
+                                putExtra(Intent.EXTRA_TITLE, "ad-detektif-querylog-${System.currentTimeMillis()}.md")
+                            }, REQUEST_SAVE_REPORT)
+                        })
+                        root.addView(btn("Bagikan laporan") {
+                            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/markdown").putExtra(Intent.EXTRA_TEXT, result), "Bagikan laporan"))
+                        })
+                        sv.post { sv.fullScroll(View.FOCUS_DOWN) }
                     }
                 }.start()
                 refresh(true)
