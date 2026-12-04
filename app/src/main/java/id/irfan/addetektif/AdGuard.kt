@@ -20,9 +20,28 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 internal data class QueryEntry(
-    val time: Long, val host: String, val type: String, val client: String, val reason: String,
+    val time: Long, val host: String, val ruleDomain: String, val type: String, val client: String, val reason: String,
     val rules: String, val serviceName: String, val upstream: String, val status: String, val elapsedMs: Double
 )
+
+internal object QueryLogDomains {
+    private val adGuardRule = Regex("\\|\\|([a-z0-9_-]+(?:\\.[a-z0-9_-]+)+)\\^")
+    private val hostsRule = Regex("(?im)^\\s*(?:0\\.0\\.0\\.0|127\\.0\\.0\\.1)\\s+([a-z0-9_-]+(?:\\.[a-z0-9_-]+)+)(?:\\s|$)")
+
+    fun questionHost(question: Any?): String {
+        val host = when (question) {
+            is JSONObject -> question.keys().asSequence().firstOrNull { it.equals("host", true) }?.let { question.optString(it) }
+            is String -> question.takeIf { it.contains('.') && !it.contains(' ') }
+            else -> null
+        }
+        return host?.trim()?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
+    }
+
+    fun ruleDomain(rules: String): String = rules.split("; ").firstNotNullOfOrNull { rule ->
+        if (rule.contains("@@")) null
+        else (adGuardRule.find(rule)?.groupValues?.get(1) ?: hostsRule.find(rule)?.groupValues?.get(1))
+    }.orEmpty()
+}
 
 internal object AdGuard {
     private const val PREFS = "openwrt_secure"
@@ -149,7 +168,7 @@ internal object AdGuard {
         val entries = json.optJSONArray("entries") ?: org.json.JSONArray()
         return (0 until entries.length()).mapNotNull { i ->
             val item = entries.optJSONObject(i) ?: return@mapNotNull null
-            val question = item.optJSONObject("question")
+            val question = item.opt("question")
             val rules = item.optJSONArray("rules")?.let { array ->
                 (0 until array.length()).mapNotNull { index ->
                     val rule = array.optJSONObject(index) ?: return@mapNotNull null
@@ -158,10 +177,12 @@ internal object AdGuard {
                         .ifBlank { rule.toString() }
                 }.joinToString("; ")
             }.orEmpty()
+            val ruleText = rules
             QueryEntry(
                 time = parseTime(item.opt("time")),
-                host = question?.optString("host").orEmpty(),
-                type = question?.optString("type").orEmpty(),
+                host = QueryLogDomains.questionHost(question),
+                ruleDomain = QueryLogDomains.ruleDomain(ruleText),
+                type = (question as? JSONObject)?.let { q -> q.keys().asSequence().firstOrNull { it.equals("type", true) }?.let(q::optString) }.orEmpty(),
                 client = item.optString("client"),
                 reason = item.optString("reason"),
                 rules = rules,
