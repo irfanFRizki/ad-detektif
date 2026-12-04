@@ -394,7 +394,7 @@ class MainActivity : Activity() {
                     runOnUiThread {
                         pendingMarkdownReport = result
                         root.addView(section("LAPORAN MARKDOWN"))
-                        root.addView(tv("Laporan ${result.length()} karakter siap. Simpan sebagai .md atau bagikan teks.", 11f, C_TEXT, false))
+                        root.addView(tv("Laporan ${result.length} karakter siap. Simpan sebagai .md atau bagikan teks.", 11f, C_TEXT, false))
                         root.addView(btn("Simpan laporan .md") {
                             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
