@@ -28,19 +28,31 @@ internal object QueryLogDomains {
     private val adGuardRule = Regex("\\|\\|([a-z0-9_-]+(?:\\.[a-z0-9_-]+)+)\\^")
     private val hostsRule = Regex("(?im)^\\s*(?:0\\.0\\.0\\.0|127\\.0\\.0\\.1)\\s+([a-z0-9_-]+(?:\\.[a-z0-9_-]+)+)(?:\\s|$)")
 
-    fun questionHost(question: Any?): String {
-        val host = when (question) {
-            is JSONObject -> question.keys().asSequence().firstOrNull { it.equals("host", true) }?.let { question.optString(it) }
-            is String -> question.takeIf { it.contains('.') && !it.contains(' ') }
-            else -> null
+    fun questionHost(question: Any?, fallback: Any? = null): String {
+        fun value(source: Any?, vararg names: String): String? {
+            val pairs = when (source) {
+                is JSONObject -> source.keys().asSequence().map { it to source.opt(it) }
+                is Map<*, *> -> source.entries.asSequence().map { it.key.toString() to it.value }
+                else -> return null
+            }
+            return pairs.firstOrNull { (key, _) -> names.any { key.equals(it, true) } }?.second?.toString()
         }
-        return host?.trim()?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
+        val host = when (question) {
+            is String -> question
+            else -> value(question, "host", "name") ?: value(fallback, "host", "domain", "name")
+        }
+        return host?.trim()?.trimEnd('.')?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
     }
 
     fun ruleDomain(rules: String): String = rules.split("; ").firstNotNullOfOrNull { rule ->
         if (rule.contains("@@")) null
         else (adGuardRule.find(rule)?.groupValues?.get(1) ?: hostsRule.find(rule)?.groupValues?.get(1))
     }.orEmpty()
+}
+
+internal object QueryLogWindow {
+    fun contains(time: Long, start: Long, end: Long): Boolean = time in (start - 5000)..(end + 5000)
+    fun overlaps(start: Long, end: Long, oldest: Long, newest: Long): Boolean = oldest <= end && newest >= start
 }
 
 internal object AdGuard {
@@ -180,7 +192,7 @@ internal object AdGuard {
             val ruleText = rules
             QueryEntry(
                 time = parseTime(item.opt("time")),
-                host = QueryLogDomains.questionHost(question),
+                host = QueryLogDomains.questionHost(question, item),
                 ruleDomain = if (isBlockedReason(item.optString("reason"))) QueryLogDomains.ruleDomain(ruleText) else "",
                 type = (question as? JSONObject)?.let { q -> q.keys().asSequence().firstOrNull { it.equals("type", true) }?.let(q::optString) }.orEmpty(),
                 client = item.optString("client"),
