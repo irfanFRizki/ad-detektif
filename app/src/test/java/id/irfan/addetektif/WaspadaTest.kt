@@ -21,6 +21,17 @@ class WaspadaTest {
         assertEquals("TINGGI", Waspada.tingkat(app(installer = "unlisted").copy(izinSmsBaca = true), now))
     }
 
+    @Test fun receiveSmsSignalFromOutsideStoreCoversReceiveSmsScanSignalAndReason() {
+        val candidate = app(installer = "unlisted").copy(izinSmsBaca = true)
+        assertEquals("TINGGI", Waspada.tingkat(candidate, 10_000L))
+        assertTrue(Waspada.skor(candidate, 10_000L).second.contains("Dapat membaca atau menerima SMS"))
+    }
+
+    @Test fun ordinaryFdroidAppStaysBelowVisibilityThreshold() {
+        assertEquals(null, Waspada.tingkat(app(installer = "org.fdroid.fdroid"), 10_000L))
+        assertEquals(null, Waspada.tingkat(app(installer = "org.fdroid.basic"), 10_000L))
+    }
+
     @Test fun dangerousPackageListIgnoresCommentsAndRejectsMalformedEntries() {
         val entries = Waspada.bacaDaftarBahaya(sequenceOf(
             "# Sumber: daftar kosong hingga terverifikasi",

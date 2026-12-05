@@ -32,7 +32,7 @@ object Waspada {
     private val officialStores = setOf(
         "com.android.vending", "com.xiaomi.mipicks", "com.xiaomi.market",
         "com.sec.android.app.samsungapps", "com.huawei.appmarket", "com.heytap.market",
-        "com.vivo.appstore", "com.amazon.venezia"
+        "com.vivo.appstore", "com.amazon.venezia", "org.fdroid.fdroid", "org.fdroid.basic"
     )
     private val lureWords = listOf("paket", "resi", "kurir", "tilang", "undangan", "foto")
     private const val DAY = 24L * 60 * 60 * 1000
@@ -51,7 +51,7 @@ object Waspada {
         }
         val sideload = s.installer !in officialStores
         add(sideload, 2, "Dipasang dari luar toko resmi")
-        add(s.izinSmsBaca, 4, "Dapat membaca SMS")
+        add(s.izinSmsBaca, 4, "Dapat membaca atau menerima SMS")
         add(s.izinSmsKirim, 2, "Dapat mengirim SMS")
         add(s.aksesibilitasAktif, 3, "Aksesibilitas aktif")
         add(s.notifListenerAktif, 3, "Akses notifikasi aktif")
@@ -94,7 +94,8 @@ object Waspada {
         return pm.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { app ->
             val pkg = app.packageName
             if (pkg == ctx.packageName || pkg == smsDefault) return@mapNotNull null
-            val permissions = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet() } catch (_: Exception) { emptySet() }
+            val packageInfo = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) } catch (_: Exception) { null }
+            val permissions = packageInfo?.requestedPermissions.orEmpty().toSet()
             fun granted(permission: String) = pm.checkPermission(permission, pkg) == PackageManager.PERMISSION_GRANTED
             val installer = try {
                 if (android.os.Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(pkg).installingPackageName
@@ -102,10 +103,11 @@ object Waspada {
             } catch (_: Exception) { null }
             val label = try { pm.getApplicationLabel(app).toString() } catch (_: Exception) { pkg }
             val system = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
-            val installedAt = try { pm.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L }
+            val installedAt = packageInfo?.firstInstallTime ?: 0L
             SinyalApp(
                 pkg, label, system, installer, installedAt,
-                "android.permission.READ_SMS" in permissions && granted("android.permission.READ_SMS"),
+                ("android.permission.READ_SMS" in permissions && granted("android.permission.READ_SMS")) ||
+                    ("android.permission.RECEIVE_SMS" in permissions && granted("android.permission.RECEIVE_SMS")),
                 "android.permission.SEND_SMS" in permissions && granted("android.permission.SEND_SMS"),
                 pkg in activeA11y, pkg in listeners, pkg in admins,
                 pm.getLaunchIntentForPackage(pkg) == null,
@@ -113,7 +115,10 @@ object Waspada {
                     val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
                     ops.checkOpNoThrow("android:system_alert_window", app.uid, pkg) == AppOpsManager.MODE_ALLOWED
                 } catch (_: Exception) { false },
-                "android.permission.REQUEST_INSTALL_PACKAGES" in permissions && granted("android.permission.REQUEST_INSTALL_PACKAGES"),
+                "android.permission.REQUEST_INSTALL_PACKAGES" in permissions && try {
+                    val ops = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+                    ops.checkOpNoThrow("android:request_install_packages", app.uid, pkg) == AppOpsManager.MODE_ALLOWED
+                } catch (_: Exception) { false },
                 pkg in dangerPackages
             )
         }.filter { !it.sistem && tingkat(it, now) != null }.sortedByDescending { skor(it, now).first }
