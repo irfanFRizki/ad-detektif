@@ -1,0 +1,2 @@
+# Daftar package bahaya kosong sampai ada entri terverifikasi.
+# Tambahkan package ID dan URL/sumber bukti yang diperiksa manual; jangan menambahkan tebakan.
