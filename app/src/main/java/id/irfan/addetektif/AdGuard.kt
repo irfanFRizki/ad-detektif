@@ -129,7 +129,6 @@ internal object AdGuard {
         var cookie = get(context, "cookie")
         fun request(path: String, method: String = "GET", body: String? = null): HttpURLConnection {
             val target = URL(base + path)
-            require(target.host.equals(URL(base).host, true) && target.protocol == URL(base).protocol) { "Redirect URL tidak diizinkan" }
             val c = target.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 8000; c.readTimeout = 10000; c.requestMethod = method
