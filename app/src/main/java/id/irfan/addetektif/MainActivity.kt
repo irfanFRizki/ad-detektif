@@ -363,7 +363,13 @@ class MainActivity : Activity() {
                     val result = try {
                         val entries = AdGuard.query(this, 1000, "")
                         val ip = AdGuard.localIp()
-                        val relevant = entries.filter { it.time in (start - 5000)..(System.currentTimeMillis() + 5000) && ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
+                        val endedAt = System.currentTimeMillis()
+                        val rawClientEntries = entries.filter { ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
+                        val relevant = rawClientEntries.filter { QueryLogWindow.contains(it.time, start, endedAt) }
+                        val validTimes = entries.map { it.time }.filter { it > 0 }
+                        val oldest = validTimes.minOrNull()
+                        val newest = validTimes.maxOrNull()
+                        val logOverlaps = oldest != null && newest != null && QueryLogWindow.overlaps(start, endedAt, oldest, newest)
                         buildString {
                             appendLine("# Ad Detektif · laporan AdGuard Query Log")
                             appendLine()
@@ -371,7 +377,10 @@ class MainActivity : Activity() {
                             appendLine("- **Mulai rekam:** ${fmt.format(Date(start))}")
                             appendLine("- **Selesai ambil log:** ${fmt.format(Date())}")
                             appendLine("- **IP HP saat selesai:** ${ip ?: "tidak tersedia"}")
-                            appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; log di luar jendela ini tidak termasuk)")
+                            appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; jumlah entri yang diterima dibatasi router; log di luar jendela ini tidak termasuk)")
+                            appendLine("- **Entri raw dari IP HP (tanpa filter waktu):** ${rawClientEntries.size}")
+                            appendLine("- **Rentang waktu log yang diterima:** ${oldest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"} — ${newest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"}")
+                            appendLine("- **Jendela rekaman (toleransi ±5 dtk):** ${fmt.format(Date(start - 5000))} — ${fmt.format(Date(endedAt + 5000))}")
                             val blocked = relevant.filter { AdGuard.isBlockedReason(it.reason) }
                             val passed = relevant.filterNot { AdGuard.isBlockedReason(it.reason) }
                             appendLine("- **Cocok waktu dan IP:** ${relevant.size} dari ${entries.size} entri")
@@ -379,7 +388,11 @@ class MainActivity : Activity() {
                             appendLine("- **Kemungkinan diblokir:** ${blocked.size}")
                             appendLine()
                             appendLine("> Korelasi hanya berdasarkan IP klien dan waktu; tidak membuktikan app target memicu DNS. Alasan non-blocked tidak membuktikan koneksi berhasil.")
-                            if (relevant.isEmpty()) appendLine("\nTidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
+                            if (relevant.isEmpty()) {
+                                appendLine("\nTidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
+                                if (rawClientEntries.isNotEmpty()) appendLine("Ada entri raw dari IP HP, tetapi tidak ada yang cocok dalam jendela waktu rekaman.")
+                                if (oldest != null && newest != null && !logOverlaps) appendLine("Petunjuk: rentang log yang dikembalikan tidak bertumpang tindih dengan jendela rekaman; log lama mungkin terpotong karena batas 200 entri router.")
+                            }
                             appendLine()
                             appendLine("## Entri DNS")
                             appendLine()
@@ -388,7 +401,7 @@ class MainActivity : Activity() {
                             relevant.forEach { entry ->
                                 fun cell(value: String) = value.replace("|", "\\|").replace("\n", " ").replace("\r", " ").ifBlank { "—" }
                                 val domain = entry.host.ifBlank { entry.ruleDomain.takeIf { it.isNotBlank() }?.let { "$it (dari rule)" }.orEmpty() }
-                                appendLine("| ${fmt.format(Date(entry.time))} | ${cell(domain)} | ${cell(entry.type)} | ${cell(entry.client)} | ${cell(entry.reason)} | ${cell(entry.rules)} | ${cell(entry.serviceName)} | ${cell(entry.upstream)} | ${cell(entry.status)} | ${entry.elapsedMs} |")
+                                appendLine("| ${fmt.format(Date(entry.time))} | ${cell(domain)} | ${cell(entry.type)} | ${cell(entry.client)} | ${cell(entry.reason)} | ${cell(entry.rules)} | ${cell(entry.serviceName)} | ${cell(entry.upstream)} | ${cell(entry.status)} | ${String.format(Locale.US, "%.2f", entry.elapsedMs)} |")
                             }
                         }
                     } catch (e: Exception) { "# Gagal mengambil Query Log\n\n${e.message ?: e.javaClass.simpleName}" }
