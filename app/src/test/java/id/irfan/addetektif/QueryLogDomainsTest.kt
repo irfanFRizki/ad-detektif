@@ -10,6 +10,7 @@ class QueryLogDomainsTest {
     @Test fun questionHostVariants() {
         assertEquals("ads.example", QueryLogDomains.questionHost(JSONObject("""{"host":"ads.example"}""")))
         assertEquals("ads.example", QueryLogDomains.questionHost(JSONObject("""{"NaMe":"ads.example."}""")))
+        assertEquals("ads.example", QueryLogDomains.questionHost(JSONObject("""{"host":"","name":"ads.example"}""")))
         assertEquals("ads.example", QueryLogDomains.questionHost("ads.example."))
         assertEquals("", QueryLogDomains.questionHost(""))
         assertEquals("fallback.example", QueryLogDomains.questionHost(JSONObject("{}"), JSONObject("""{"DoMaIn":"fallback.example."}""")))

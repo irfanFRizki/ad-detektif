@@ -40,7 +40,7 @@ internal object QueryLogDomains {
         fun clean(host: String?): String = host?.trim()?.trimEnd('.')?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
         val questionHost = when (question) {
             is String -> clean(question)
-            else -> clean(value(question, "host", "name"))
+            else -> clean(value(question, "host")).ifBlank { clean(value(question, "name")) }
         }
         return questionHost.ifBlank { clean(value(fallback, "host", "domain", "name")) }
     }

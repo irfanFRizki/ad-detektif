@@ -377,7 +377,7 @@ class MainActivity : Activity() {
                             appendLine("- **Mulai rekam:** ${fmt.format(Date(start))}")
                             appendLine("- **Selesai ambil log:** ${fmt.format(Date())}")
                             appendLine("- **IP HP saat selesai:** ${ip ?: "tidak tersedia"}")
-                            appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; router membatasi hingga 200 entri; log di luar jendela ini tidak termasuk)")
+                            appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; jumlah entri yang diterima dibatasi router; log di luar jendela ini tidak termasuk)")
                             appendLine("- **Entri raw dari IP HP (tanpa filter waktu):** ${rawClientEntries.size}")
                             appendLine("- **Rentang waktu log yang diterima:** ${oldest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"} — ${newest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"}")
                             appendLine("- **Jendela rekaman (toleransi ±5 dtk):** ${fmt.format(Date(start - 5000))} — ${fmt.format(Date(endedAt + 5000))}")
