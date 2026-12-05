@@ -124,6 +124,6 @@ object Core {
         if (now - (last[key] ?: 0L) < win) return
         last[key] = now
         val lbl = label(ctx, pkg)
-        AdDb.get(ctx).add(now, pkg, lbl, src, detail, 0)
+        AdDb.get(ctx).add(now, pkg, lbl, src, detail)
     }
 }

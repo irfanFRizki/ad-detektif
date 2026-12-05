@@ -6,11 +6,12 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-data class Ev(val id: Long, val ts: Long, val pkg: String, val label: String, val src: String, val detail: String, val dns: Int)
+data class Ev(val id: Long, val ts: Long, val pkg: String, val label: String, val src: String, val detail: String)
 data class Sum(val pkg: String, val label: String, val src: String, val n: Int, val last: Long)
 
 class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationContext, "ad.db", null, 2) {
     companion object {
+        // dns column is reserved; keep it for existing databases.
         private const val COLS = "id,ts,pkg,label,src,detail,dns"
         @Volatile private var inst: AdDb? = null
         fun get(ctx: Context): AdDb = inst ?: synchronized(this) {
@@ -35,19 +36,17 @@ class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationC
         c.getString(2),
         c.getString(3),
         c.getString(4),
-        c.getString(5) ?: "",
-        c.getInt(6)
+        c.getString(5) ?: ""
     )
 
     @Synchronized
-    fun add(ts: Long, pkg: String, label: String, src: String, detail: String, dns: Int = 0): Boolean {
+    fun add(ts: Long, pkg: String, label: String, src: String, detail: String): Boolean {
         val cv = ContentValues().apply {
             put("ts", ts)
             put("pkg", pkg)
             put("label", label)
             put("src", src)
             put("detail", detail.take(320))
-            put("dns", 0)
         }
         val db = writableDatabase
         val id = db.insertWithOnConflict("ev", null, cv, SQLiteDatabase.CONFLICT_IGNORE)

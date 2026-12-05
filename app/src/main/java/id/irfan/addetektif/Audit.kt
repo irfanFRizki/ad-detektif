@@ -78,14 +78,14 @@ object Audit {
                     prevPkg == p -> "di dalam aplikasi itu sendiri"
                     else -> "saat memakai ${Core.label(ctx, prevPkg)} (${(e.timeStamp - prevTs) / 1000} dtk sebelumnya)"
                 }
-                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.AD_SDK, "[SDK: $sdk] $cls — $where", 0)) n++
+                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.AD_SDK, "[SDK: $sdk] $cls — $where")) n++
                 continue                           // iklan tidak mengubah "app yang sedang dipakai"
             }
             if (Core.isHome(ctx, p)) { prevPkg = ""; prevTs = e.timeStamp; continue }
             if (p in ign) continue
             prevPkg = p; prevTs = e.timeStamp
             if (pm.getLaunchIntentForPackage(p) == null) {
-                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.HIDDEN, cls, 0)) n++
+                if (db.add(e.timeStamp, p, Core.label(ctx, p), Core.HIDDEN, cls)) n++
             }
         }
         return n

@@ -25,6 +25,8 @@ import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     companion object {
@@ -40,6 +42,7 @@ class MainActivity : Activity() {
     }
 
     private val h = Handler(Looper.getMainLooper())
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private lateinit var sv: ScrollView
     private lateinit var root: LinearLayout
     private lateinit var tabBar: LinearLayout
@@ -112,6 +115,7 @@ class MainActivity : Activity() {
         setContentView(outer)
     }
 
+    @Suppress("DEPRECATION")
     @Deprecated("Deprecated in Android API; used for the system document picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -139,14 +143,15 @@ class MainActivity : Activity() {
         super.onResume()
         sig = ""
         if (audit == null || System.currentTimeMillis() - auditAt > 60_000) {
-            Thread {
+            executor.execute {
                 val a = try { Audit.run(this) } catch (_: Exception) { emptyList() }
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     audit = a
                     auditAt = System.currentTimeMillis()
                     refresh(true)
                 }
-            }.start()
+            }
         }
         h.post(tick)
     }
@@ -158,6 +163,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         h.removeCallbacksAndMessages(null)
+        executor.shutdown()
         super.onDestroy()
     }
 
@@ -315,17 +321,18 @@ class MainActivity : Activity() {
                     AdGuard.save(this, url.text.toString(), username.text.toString(), password.text.toString())
                     openWrtConnected = false
                     AdGuard.setConnected(this, false)
-                    Thread {
+                    executor.execute {
                         val connected = try { AdGuard.query(this, 1, ""); true } catch (_: Exception) { false }
                         AdGuard.setConnected(this, connected)
                         runOnUiThread {
+                            if (isFinishing || isDestroyed) return@runOnUiThread
                             openWrtConnected = connected
                             connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
                             showOpenWrtCredentials = !connected
                             toast(if (connected) "Terhubung ke OpenWrt" else "Koneksi OpenWrt gagal; periksa IP dan kredensial")
                             refresh(true)
                         }
-                    }.start()
+                    }
                 } catch (e: Exception) { toast(e.message ?: "IP router tidak valid") }
             })
         } else {
@@ -359,7 +366,7 @@ class MainActivity : Activity() {
             } else {
                 val start = recordingSince; val target = selectedTarget
                 recordingSince = 0L
-                Thread {
+                executor.execute {
                     val result = try {
                         val entries = AdGuard.query(this, 1000, "")
                         val ip = AdGuard.localIp()
@@ -393,6 +400,7 @@ class MainActivity : Activity() {
                         }
                     } catch (e: Exception) { "# Gagal mengambil Query Log\n\n${e.message ?: e.javaClass.simpleName}" }
                     runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
                         pendingMarkdownReport = result
                         root.addView(section("LAPORAN MARKDOWN"))
                         root.addView(tv("Laporan ${result.length} karakter siap. Simpan sebagai .md atau bagikan teks.", 11f, C_TEXT, false))
@@ -408,7 +416,7 @@ class MainActivity : Activity() {
                         })
                         sv.post { sv.fullScroll(View.FOCUS_DOWN) }
                     }
-                }.start()
+                }
                 refresh(true)
             }
         }
@@ -625,12 +633,15 @@ class MainActivity : Activity() {
         radar.start()
         steps.drop(1).forEachIndexed { i, t -> h.postDelayed({ if (scanning) scanStatus.text = t }, 1000L * (i + 1)) }
         val t0 = System.currentTimeMillis()
-        Thread {
+        executor.execute {
             val c = try { work() } catch (_: Exception) { -1 }
             val wait = 2800L - (System.currentTimeMillis() - t0)
             if (wait > 0) try { Thread.sleep(wait) } catch (_: InterruptedException) {}
-            runOnUiThread { finishScan(c, result) }
-        }.start()
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                finishScan(c, result)
+            }
+        }
     }
 
     private fun finishScan(c: Int, result: (Int) -> Pair<String, Int>) {
