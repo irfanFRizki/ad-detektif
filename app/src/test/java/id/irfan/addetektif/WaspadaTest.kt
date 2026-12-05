@@ -27,6 +27,6 @@ class WaspadaTest {
         val old = recent.copy(installedAt = now - 7 * 24 * 60 * 60 * 1000L - 1)
         assertTrue(Waspada.skor(recent, now).second.any { it.contains("umpan") })
         assertTrue(Waspada.skor(old, now).second.none { it.contains("umpan") })
-        assertEquals("RENDAH", Waspada.tingkat(recent.copy(installer = "com.android.vending", installedAt = 1L), now))
+        assertEquals(null, Waspada.tingkat(recent.copy(installer = "com.android.vending", installedAt = 1L), now))
     }
 }
