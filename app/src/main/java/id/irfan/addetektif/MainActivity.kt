@@ -53,6 +53,8 @@ class MainActivity : Activity() {
     private var logAll = false
     private var audit: List<AuditApp>? = null
     private var auditAt = 0L
+    private var waspada: List<SinyalApp>? = null
+    private var waspadaAt = 0L
     private var selectedTarget = ""
     private var recordingSince = 0L
     private var openWrtConnected = false
@@ -72,7 +74,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
-        tab = intent?.getIntExtra("tab", 4) ?: 4
+        tab = intent?.getIntExtra("tab", 5) ?: 5
         openWrtConnected = AdGuard.isConnected(this)
         connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
         showOpenWrtCredentials = !openWrtConnected
@@ -191,6 +193,7 @@ class MainActivity : Activity() {
             1 -> tabSuspects(db, a)
             2 -> tabSdk(db)
             3 -> tabLog(db)
+            4 -> tabWaspada()
             else -> tabOpenWrt()
         }
         sv.post { sv.scrollTo(0, y) }
@@ -509,6 +512,43 @@ class MainActivity : Activity() {
         }
     }
 
+    // ===== TAB WASPADA: APP BERISIKO =====
+    private fun tabWaspada() {
+        root.addView(section("WASPADA · APLIKASI BERISIKO"))
+        root.addView(tv("Indikator lokal untuk membantu pemeriksaan, bukan bukti aplikasi berbahaya. Tidak meminta izin baru.", 10f, C_DIM, false))
+        root.addView(btn("Pindai aplikasi") {
+            root.addView(tv("Memindai izin dan akses khusus…", 11f, C_CYAN, false))
+            Thread {
+                val found = try { Waspada.pindai(this) } catch (_: Exception) { emptyList() }
+                runOnUiThread {
+                    waspada = found
+                    waspadaAt = System.currentTimeMillis()
+                    refresh(true)
+                }
+            }.start()
+        })
+        val list = waspada
+        if (list == null) {
+            root.addView(tv("Belum dipindai. Tekan tombol di atas.", 12f, C_DIM, false))
+            return
+        }
+        root.addView(tv("Dipindai ${fmt.format(Date(waspadaAt))} · ${list.size} aplikasi perlu ditinjau", 10f, C_DIM, false))
+        if (list.isEmpty()) root.addView(tv("Tidak ditemukan indikator yang mencapai ambang tampilan.", 12f, C_GREEN, false))
+        for (app in list) {
+            val (score, reasons) = Waspada.skor(app, System.currentTimeMillis())
+            val level = Waspada.tingkat(app, System.currentTimeMillis()) ?: continue
+            val color = if (level == "TINGGI") C_RED else if (level == "SEDANG") C_AMBER else C_CYAN
+            root.addView(card {
+                addView(tv(app.label, 14f, C_TEXT, true))
+                addView(tv(app.pkg, 10f, C_DIM, false))
+                addView(tv("$level · skor $score", 12f, color, true))
+                reasons.forEach { addView(tv("• $it", 10f, C_DIM, false)) }
+                setOnClickListener { openAppInfo(app.pkg) }
+                setOnLongClickListener { uninstallPkg(app.pkg); true }
+            })
+        }
+    }
+
     // ===== TAB 2: LOG =====
     private fun tabLog(db: AdDb) {
         root.addView(section(if (logAll) "LOG: SEMUA KEJADIAN" else "LOG: HANYA IKLAN SDK"))
@@ -659,7 +699,7 @@ class MainActivity : Activity() {
     // ---------- tab bar & helper UI ----------
     private fun buildTabs() {
         tabBar.removeAllViews()
-        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG", "OPENWRT")
+        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG", "WASPADA", "OPENWRT")
         names.forEachIndexed { i, nm ->
             val on = i == tab
             val b = Button(this).apply {
