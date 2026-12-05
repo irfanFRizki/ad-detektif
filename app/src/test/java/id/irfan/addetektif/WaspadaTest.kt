@@ -21,6 +21,17 @@ class WaspadaTest {
         assertEquals("TINGGI", Waspada.tingkat(app(installer = "unlisted").copy(izinSmsBaca = true), now))
     }
 
+    @Test fun dangerousPackageListIgnoresCommentsAndRejectsMalformedEntries() {
+        val entries = Waspada.bacaDaftarBahaya(sequenceOf(
+            "# Sumber: daftar kosong hingga terverifikasi",
+            "",
+            "com.example.verified # sumber: https://example.org/advisory",
+            "not-a-package",
+            " com.example.second "
+        ))
+        assertEquals(setOf("com.example.verified", "com.example.second"), entries)
+    }
+
     @Test fun lureBonusRequiresRecentSideloadAndIndonesianTerm() {
         val now = 10 * 24 * 60 * 60 * 1000L
         val recent = app(installer = "unknown", installedAt = now - 7 * 24 * 60 * 60 * 1000L).copy(label = "Paket Anda")

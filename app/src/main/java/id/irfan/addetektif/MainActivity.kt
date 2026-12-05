@@ -20,7 +20,9 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.HorizontalScrollView
 import android.widget.TextView
+import java.util.concurrent.Executors
 import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -40,6 +42,8 @@ class MainActivity : Activity() {
     }
 
     private val h = Handler(Looper.getMainLooper())
+    private val scanExecutor = Executors.newSingleThreadExecutor()
+    private var waspadaScanning = false
     private lateinit var sv: ScrollView
     private lateinit var root: LinearLayout
     private lateinit var tabBar: LinearLayout
@@ -110,7 +114,10 @@ class MainActivity : Activity() {
         }
         outer.addView(scanPanel, LinearLayout.LayoutParams(-1, -2))
         outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
-        outer.addView(tabBar, LinearLayout.LayoutParams(-1, -2))
+        outer.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabBar)
+        }, LinearLayout.LayoutParams(-1, -2))
         setContentView(outer)
     }
 
@@ -160,6 +167,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         h.removeCallbacksAndMessages(null)
+        scanExecutor.shutdownNow()
         super.onDestroy()
     }
 
@@ -516,17 +524,24 @@ class MainActivity : Activity() {
     private fun tabWaspada() {
         root.addView(section("WASPADA · APLIKASI BERISIKO"))
         root.addView(tv("Indikator lokal untuk membantu pemeriksaan, bukan bukti aplikasi berbahaya. Tidak meminta izin baru.", 10f, C_DIM, false))
-        root.addView(btn("Pindai aplikasi") {
-            root.addView(tv("Memindai izin dan akses khusus…", 11f, C_CYAN, false))
-            Thread {
+        root.addView(btn(if (waspadaScanning) "Sedang memindai…" else "Pindai aplikasi") {
+            if (waspadaScanning) return@btn
+            waspadaScanning = true
+            refresh(true)
+            scanExecutor.execute {
                 val found = try { Waspada.pindai(this) } catch (_: Exception) { emptyList() }
                 runOnUiThread {
-                    waspada = found
-                    waspadaAt = System.currentTimeMillis()
-                    refresh(true)
+                    if (!isFinishing && !isDestroyed) {
+                        waspada = found
+                        waspadaAt = System.currentTimeMillis()
+                        waspadaScanning = false
+                        refresh(true)
+                    }
                 }
-            }.start()
+            }
         })
+        if (waspadaScanning) root.addView(tv("Memindai izin dan akses khusus…", 11f, C_CYAN, false))
+
         val list = waspada
         if (list == null) {
             root.addView(tv("Belum dipindai. Tekan tombol di atas.", 12f, C_DIM, false))
@@ -718,7 +733,8 @@ class MainActivity : Activity() {
                     refresh(true)
                 }
             }
-            tabBar.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginStart = dp(3); marginEnd = dp(3) })
+            b.minWidth = dp(58)
+            tabBar.addView(b, LinearLayout.LayoutParams(-2, dp(44)).apply { marginStart = dp(3); marginEnd = dp(3) })
         }
     }
 

@@ -6,10 +6,11 @@ import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.provider.Telephony
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 
-/** Local signals used to prioritize review; a score is not proof of malicious behavior. */
+/** Sinyal lokal untuk membantu pemeriksaan; skor bukan bukti perilaku berbahaya. */
 data class SinyalApp(
     val pkg: String,
     val label: String,
@@ -35,6 +36,12 @@ object Waspada {
     )
     private val lureWords = listOf("paket", "resi", "kurir", "tilang", "undangan", "foto")
     private const val DAY = 24L * 60 * 60 * 1000
+
+    /** Berkas hanya memuat package yang diverifikasi manual beserta sumbernya; baris komentar diabaikan. */
+    internal fun bacaDaftarBahaya(lines: Sequence<String>): Set<String> = lines
+        .map { it.substringBefore('#').trim() }
+        .filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) }
+        .toSet()
 
     fun skor(s: SinyalApp, sekarang: Long): Pair<Int, List<String>> {
         var score = 0
@@ -80,9 +87,13 @@ object Waspada {
             .orEmpty().split(':').mapNotNull { runCatching { android.content.ComponentName.unflattenFromString(it)?.packageName }.getOrNull() }.toSet()
         val admins = (ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager)
             .activeAdmins.orEmpty().map { it.packageName }.toSet()
+        val smsDefault = Telephony.Sms.getDefaultSmsPackage(ctx)
+        val dangerPackages = try {
+            ctx.assets.open("daftar_bahaya.txt").bufferedReader().useLines(::bacaDaftarBahaya)
+        } catch (_: Exception) { emptySet() }
         return pm.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { app ->
             val pkg = app.packageName
-            if (pkg == ctx.packageName) return@mapNotNull null
+            if (pkg == ctx.packageName || pkg == smsDefault) return@mapNotNull null
             val permissions = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty().toSet() } catch (_: Exception) { emptySet() }
             fun granted(permission: String) = pm.checkPermission(permission, pkg) == PackageManager.PERMISSION_GRANTED
             val installer = try {
@@ -91,8 +102,9 @@ object Waspada {
             } catch (_: Exception) { null }
             val label = try { pm.getApplicationLabel(app).toString() } catch (_: Exception) { pkg }
             val system = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0 && (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+            val installedAt = try { pm.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L }
             SinyalApp(
-                pkg, label, system, installer, app.sourceDir?.let { try { pm.getPackageInfo(pkg, 0).firstInstallTime } catch (_: Exception) { 0L } } ?: 0L,
+                pkg, label, system, installer, installedAt,
                 "android.permission.READ_SMS" in permissions && granted("android.permission.READ_SMS"),
                 "android.permission.SEND_SMS" in permissions && granted("android.permission.SEND_SMS"),
                 pkg in activeA11y, pkg in listeners, pkg in admins,
@@ -102,7 +114,7 @@ object Waspada {
                     ops.checkOpNoThrow("android:system_alert_window", app.uid, pkg) == AppOpsManager.MODE_ALLOWED
                 } catch (_: Exception) { false },
                 "android.permission.REQUEST_INSTALL_PACKAGES" in permissions && granted("android.permission.REQUEST_INSTALL_PACKAGES"),
-                false
+                pkg in dangerPackages
             )
         }.filter { !it.sistem && tingkat(it, now) != null }.sortedByDescending { skor(it, now).first }
     }
