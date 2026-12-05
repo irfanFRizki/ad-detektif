@@ -37,11 +37,12 @@ internal object QueryLogDomains {
             }
             return pairs.firstOrNull { (key, _) -> names.any { key.equals(it, true) } }?.second?.toString()
         }
-        val host = when (question) {
-            is String -> question
-            else -> value(question, "host", "name") ?: value(fallback, "host", "domain", "name")
+        fun clean(host: String?): String = host?.trim()?.trimEnd('.')?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
+        val questionHost = when (question) {
+            is String -> clean(question)
+            else -> clean(value(question, "host", "name"))
         }
-        return host?.trim()?.trimEnd('.')?.takeUnless { it.isBlank() || it == "null" }.orEmpty()
+        return questionHost.ifBlank { clean(value(fallback, "host", "domain", "name")) }
     }
 
     fun ruleDomain(rules: String): String = rules.split("; ").firstNotNullOfOrNull { rule ->
