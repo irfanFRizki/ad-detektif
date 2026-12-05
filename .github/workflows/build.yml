@@ -29,7 +29,10 @@ jobs:
         run: |
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.${GITHUB_RUN_NUMBER}-dev"; fi
           echo "v=$V" >> "$GITHUB_OUTPUT"
-
+       
+      - name: Tes unit
+        run: gradle testDebugUnitTest --no-daemon
+   
       - name: Build release APK
         run: gradle assembleRelease -PappVersion=${{ steps.ver.outputs.v }} -PappCode=${{ github.run_number }} --no-daemon
 
