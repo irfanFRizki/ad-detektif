@@ -51,6 +51,34 @@ internal object QueryLogDomains {
     }.orEmpty()
 }
 
+internal object ClientMatch {
+    private val ipv4 = Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$")
+    private val ipv6 = Regex("^[0-9a-fA-F:.]*:[0-9a-fA-F:.]*$")
+
+    /** Kunci byte dari IP literal (IPv4/IPv6, boleh dengan port, kurung, atau zona); null jika bukan IP. */
+    fun key(raw: String): List<Byte>? {
+        var s = raw.trim()
+        if (s.isEmpty()) return null
+        s = if (s.startsWith("[")) s.substring(1).substringBefore(']')
+        else if (s.count { it == ':' } == 1) s.substringBefore(':')
+        else s
+        s = s.substringBefore('%')
+        if (!ipv4.matches(s) && !ipv6.matches(s)) return null
+        return try { InetAddress.getByName(s).address.toList() } catch (_: Exception) { null }
+    }
+
+    fun matches(client: String, locals: Set<List<Byte>>): Boolean = key(client)?.let { it in locals } ?: false
+
+    /** Semua alamat IP milik HP (IPv4 dan IPv6 termasuk alamat privacy extension). */
+    fun localAddresses(): Set<List<Byte>> = try {
+        java.net.NetworkInterface.getNetworkInterfaces().toList()
+            .filter { it.isUp && !it.isLoopback }
+            .flatMap { it.inetAddresses.toList() }
+            .filterNot { it.isLoopbackAddress }
+            .map { it.address.toList() }.toSet()
+    } catch (_: Exception) { emptySet() }
+}
+
 internal object QueryLogWindow {
     fun contains(time: Long, start: Long, end: Long): Boolean = time in (start - 5000)..(end + 5000)
     fun overlaps(start: Long, end: Long, oldest: Long, newest: Long): Boolean = oldest <= end && newest >= start
