@@ -402,7 +402,8 @@ class MainActivity : Activity() {
                         val entries = AdGuard.query(this, 1000, "")
                         val ip = AdGuard.localIp()
                         val endedAt = System.currentTimeMillis()
-                        val rawClientEntries = entries.filter { ip != null && (it.client == ip || it.client.startsWith("$ip:")) }
+                        val locals = ClientMatch.localAddresses() + listOfNotNull(ip).mapNotNull { ClientMatch.key(it) }
+                        val rawClientEntries = entries.filter { ClientMatch.matches(it.client, locals) }
                         val relevant = rawClientEntries.filter { QueryLogWindow.contains(it.time, start, endedAt) }
                         val validTimes = entries.map { it.time }.filter { it > 0 }
                         val oldest = validTimes.minOrNull()
@@ -416,7 +417,7 @@ class MainActivity : Activity() {
                             appendLine("- **Selesai ambil log:** ${fmt.format(Date())}")
                             appendLine("- **IP HP saat selesai:** ${ip ?: "tidak tersedia"}")
                             appendLine("- **Cakupan Query Log:** ${entries.size} entri terbaru (request limit 1000; jumlah entri yang diterima dibatasi router; log di luar jendela ini tidak termasuk)")
-                            appendLine("- **Entri raw dari IP HP (tanpa filter waktu):** ${rawClientEntries.size}")
+                            appendLine("- **Entri raw dari IP HP, IPv4 atau IPv6 (tanpa filter waktu):** ${rawClientEntries.size}")
                             appendLine("- **Rentang waktu log yang diterima:** ${oldest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"} — ${newest?.takeIf { it > 0 }?.let { fmt.format(Date(it)) } ?: "tidak tersedia"}")
                             appendLine("- **Jendela rekaman (toleransi ±5 dtk):** ${fmt.format(Date(start - 5000))} — ${fmt.format(Date(endedAt + 5000))}")
                             val blocked = relevant.filter { AdGuard.isBlockedReason(it.reason) }
@@ -429,6 +430,10 @@ class MainActivity : Activity() {
                             if (relevant.isEmpty()) {
                                 appendLine("\nTidak ditemukan entri yang cocok; ini bukan bukti bahwa tidak ada aktivitas DNS.")
                                 if (rawClientEntries.isNotEmpty()) appendLine("Ada entri raw dari IP HP, tetapi tidak ada yang cocok dalam jendela waktu rekaman.")
+                                if (rawClientEntries.isEmpty()) {
+                                    val inWindow = entries.filter { QueryLogWindow.contains(it.time, start, endedAt) }.groupingBy { it.client }.eachCount().entries.sortedByDescending { it.value }.take(8)
+                                    appendLine("Tidak ada entri dari IPv4/IPv6 HP sama sekali. Klien yang terlihat di jendela rekaman: " + (inWindow.joinToString(", ") { "${it.key} (${it.value})" }.ifBlank { "tidak ada" }) + ".")
+                                }
                                 if (oldest != null && newest != null && !logOverlaps) appendLine("Petunjuk: rentang log yang dikembalikan tidak bertumpang tindih dengan jendela rekaman; log lama mungkin terpotong karena batas 200 entri router.")
                             }
                             appendLine()

@@ -30,3 +30,28 @@ class QueryLogDomainsTest {
         assertFalse(QueryLogWindow.overlaps(10_000, 20_000, 21_000, 30_000))
     }
 }
+
+class ClientMatchTest {
+    private val v4 = ClientMatch.key("192.168.7.245")!!
+    private val v6 = ClientMatch.key("fd92:709b:489b:0:702e:55f6:937e:81cf")!!
+    private val locals = setOf(v4, v6)
+
+    @org.junit.Test fun matchesIpv4WithAndWithoutPort() {
+        org.junit.Assert.assertTrue(ClientMatch.matches("192.168.7.245", locals))
+        org.junit.Assert.assertTrue(ClientMatch.matches("192.168.7.245:5353", locals))
+        org.junit.Assert.assertFalse(ClientMatch.matches("192.168.7.246", locals))
+    }
+
+    @org.junit.Test fun matchesIpv6InCompressedAndBracketedForms() {
+        org.junit.Assert.assertTrue(ClientMatch.matches("fd92:709b:489b::702e:55f6:937e:81cf", locals))
+        org.junit.Assert.assertTrue(ClientMatch.matches("FD92:709B:489B:0:702E:55F6:937E:81CF", locals))
+        org.junit.Assert.assertTrue(ClientMatch.matches("[fd92:709b:489b:0:702e:55f6:937e:81cf]:53", locals))
+        org.junit.Assert.assertFalse(ClientMatch.matches("fd92:709b:489b:0:d0f1:a2f0:c12c:539c", locals))
+    }
+
+    @org.junit.Test fun ignoresHostnamesAndBlank() {
+        org.junit.Assert.assertNull(ClientMatch.key("HP_IRFAN"))
+        org.junit.Assert.assertNull(ClientMatch.key("bad"))
+        org.junit.Assert.assertNull(ClientMatch.key(""))
+    }
+}
