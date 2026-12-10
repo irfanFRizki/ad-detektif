@@ -8,7 +8,13 @@ import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.content.Intent
 import android.graphics.Typeface
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -82,7 +88,7 @@ class MainActivity : Activity() {
         openWrtConnected = AdGuard.isConnected(this)
         connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
         showOpenWrtCredentials = !openWrtConnected
-        sv = ScrollView(this).apply { setBackgroundColor(C_BG) }
+        sv = ScrollView(this).apply { background = radialBackground() }
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(28), dp(16), dp(40))
@@ -90,7 +96,10 @@ class MainActivity : Activity() {
         sv.addView(root)
         tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setBackgroundColor(C_CARD)
+            background = GradientDrawable().apply {
+                setColor(0xFF101A14.toInt())
+                setStroke(dp(1), 0xFF2D4436.toInt())
+            }
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
         radar = RadarView(this)
@@ -110,7 +119,7 @@ class MainActivity : Activity() {
 
         val outer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(C_BG)
+            background = radialBackground()
         }
         outer.addView(scanPanel, LinearLayout.LayoutParams(-1, -2))
         outer.addView(sv, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -209,7 +218,25 @@ class MainActivity : Activity() {
 
     // ===== TAB 0: STATUS =====
     private fun tabStatus(a: Boolean, u: Boolean, running: Boolean, beat: Long, grace: Boolean) {
-        root.addView(tv("AD DETEKTIF", 22f, C_GREEN, true))
+        val brand = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        brand.addView(TextView(this).apply {
+            text = "◈"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(C_GREEN)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xFF1A4A2B.toInt(), 0xFF0F2216.toInt())).apply {
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), C_GREEN)
+            }
+            elevation = dp(8).toFloat()
+        }, LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) })
+        brand.addView(tv("AD DETEKTIF", 22f, C_GREEN, true))
+        root.addView(brand)
         root.addView(
             tv("Pelacak iklan yang muncul tanpa dibuka", 12f, C_DIM, false)
                 .apply { setPadding(0, 0, 0, dp(14)) }
@@ -723,10 +750,19 @@ class MainActivity : Activity() {
                 textSize = 11f
                 typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
                 setPadding(0, 0, 0, 0)
-                setTextColor(if (on) C_BG else C_GREEN)
-                background = GradientDrawable().apply {
-                    setColor(if (on) C_GREEN else C_CARD)
-                    cornerRadius = dp(8).toFloat()
+                setTextColor(if (on) C_TEXT else C_GREEN)
+                background = if (on) GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF2F8A56.toInt(), 0xFF1E5A38.toInt())).apply {
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), C_GREEN)
+                } else GradientDrawable().apply {
+                    setColor(C_CARD)
+                    cornerRadius = dp(10).toFloat()
+                    setStroke(dp(1), 0xFF2D4436.toInt())
+                }
+                if (on) {
+                    elevation = dp(8).toFloat()
+                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    background = LayerDrawable(arrayOf(background, glowDrawable()))
                 }
                 setOnClickListener {
                     tab = i
@@ -773,6 +809,39 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun radialBackground() = object : Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas: Canvas) {
+            val b = bounds
+            canvas.drawColor(C_BG)
+            paint.shader = RadialGradient(b.exactCenterX(), -b.height() * 0.2f, b.width() * 0.8f,
+                intArrayOf(0xFF2A5D3E.toInt(), 0x002A5D3E), null, Shader.TileMode.CLAMP)
+            canvas.drawRect(b, paint)
+            paint.shader = null
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
+        override fun getOpacity() = android.graphics.PixelFormat.OPAQUE
+    }
+
+    private fun glowDrawable() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+        intArrayOf(0x4039FF88, 0x0039FF88)).apply { cornerRadius = dp(10).toFloat() }
+
+    private fun cardBackground(): Drawable {
+        val base = GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0xFF18271D.toInt(), 0xFF101A14.toInt())).apply {
+            cornerRadius = dp(14).toFloat()
+            setStroke(dp(1), 0xFF2D4436.toInt())
+        }
+        val shimmer = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            intArrayOf(0x0039FF88, 0x0F39FF88, 0x0039FF88))
+        return LayerDrawable(arrayOf(base, shimmer)).apply {
+            setLayerHeight(1, dp(3))
+            setLayerWidth(1, -1)
+            setLayerGravity(1, Gravity.TOP)
+        }
+    }
+
     private fun section(t: String) = tv(t, 12f, C_CYAN, true).apply { setPadding(0, dp(18), 0, dp(6)) }
 
     private fun tv(t: String, sp: Float, color: Int, bold: Boolean) = TextView(this).apply {
@@ -811,10 +880,8 @@ class MainActivity : Activity() {
     private fun card(build: LinearLayout.() -> Unit) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(12), dp(10), dp(12), dp(10))
-        background = GradientDrawable().apply {
-            setColor(C_CARD)
-            cornerRadius = dp(10).toFloat()
-        }
+        background = cardBackground()
+        elevation = dp(3).toFloat()
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) }
         build()
     }
