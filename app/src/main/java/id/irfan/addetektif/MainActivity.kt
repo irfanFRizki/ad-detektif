@@ -48,6 +48,9 @@ class MainActivity : Activity() {
 
         // Changelog in-app (fitur #12): pembaruan per versi, ditampilkan di tab STATUS.
         val CHANGELOG = listOf(
+            "0.7.0" to listOf(
+                "Baru: Waspada bisa dianalisis oleh Hermes di router"
+            ),
             "0.6.0" to listOf(
                 "Baru: Bandingkan antar-scan — naik/turun iklan SDK & app ber-SDK antara dua scan terakhir",
                 "Baru: Kartu aksi cepat di TERSANGKA (cabut izin melayang, force-stop, bersihkan log)",

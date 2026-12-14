@@ -11,8 +11,8 @@ android {
         applicationId = "id.irfan.addetektif"
         minSdk = 26
         targetSdk = 34
-        versionCode = (project.findProperty("appCode") as String?)?.toIntOrNull() ?: 1
-        versionName = (project.findProperty("appVersion") as String?) ?: "0.1.0"
+        versionCode = (project.findProperty("appCode") as String?)?.toIntOrNull() ?: 7
+        versionName = (project.findProperty("appVersion") as String?) ?: "0.7.0"
     }
 
     // Keystore tetap di repo (ci/) supaya tanda tangan APK stabil antar rilis -> update bisa menimpa.
