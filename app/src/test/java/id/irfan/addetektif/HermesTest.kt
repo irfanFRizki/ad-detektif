@@ -11,6 +11,14 @@ class HermesTest {
         assertEquals("http://192.168.7.1:20128/v1", Hermes.normalizeBase(""))
     }
 
+    @Test fun contextPromptIdentifiesSourceAndPreservesOnlyProvidedData() {
+        val prompt = Hermes.buildContextPrompt("SDK", "Paket Foto (x.y): Google AdMob")
+        assertTrue(prompt.contains("tab SDK"))
+        assertTrue(prompt.contains("Paket Foto (x.y): Google AdMob"))
+        assertTrue(!prompt.contains("API key"))
+        assertTrue(Hermes.buildContextPrompt("LOG", "x".repeat(13_000)).length < 13_000)
+    }
+
     @Test fun parseReplyReadsFirstChoice() {
         assertEquals("halo", Hermes.parseReply("""{"choices":[{"message":{"content":" halo "}}]}"""))
         assertEquals("", Hermes.parseReply("""{"choices":[]}"""))

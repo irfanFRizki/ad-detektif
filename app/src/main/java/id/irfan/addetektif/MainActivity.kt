@@ -97,6 +97,7 @@ class MainActivity : Activity() {
     private var connectedRouterUrl = ""
     private var pendingMarkdownReport: String? = null
     private var lastReportDomains: List<String> = emptyList()
+    private var lastOpenWrtData: String? = null
     private var heatmapDays = 3
     private val createdAt = System.currentTimeMillis()
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
@@ -548,6 +549,9 @@ class MainActivity : Activity() {
                         val oldest = validTimes.minOrNull()
                         val newest = validTimes.maxOrNull()
                         val logOverlaps = oldest != null && newest != null && QueryLogWindow.overlaps(start, endedAt, oldest, newest)
+                        lastOpenWrtData = relevant.take(100).joinToString("\n") { entry ->
+                            "${fmt.format(Date(entry.time))} ${entry.host.ifBlank { entry.ruleDomain }} ${if (AdGuard.isBlockedReason(entry.reason)) "blocked" else "passed"} reason=${entry.reason}"
+                        }.takeIf { it.isNotBlank() }
                         buildString {
                             appendLine("# Ad Detektif · laporan AdGuard Query Log")
                             appendLine()
@@ -764,33 +768,38 @@ class MainActivity : Activity() {
         refresh(true)
     }
 
-    /** Analisis aplikasi berisiko dengan Hermes (router). Key diinput pengguna, disimpan terenkripsi. */
+    private fun aiContextData(): String? {
+        val db = AdDb.get(this)
+        return when (lastAiContext) {
+            "WASPADA" -> waspada?.takeIf { it.isNotEmpty() }?.let { apps ->
+                "Aplikasi berisiko (${apps.size}):\n" + apps.take(25).joinToString("\n") { app ->
+                    val (score, reasons) = Waspada.skor(app, System.currentTimeMillis())
+                    "${app.label} (${app.pkg}) | ${Waspada.tingkat(app, System.currentTimeMillis())} | skor $score | ${reasons.joinToString(", ")}"
+                }
+            }
+            "TERSANGKA" -> db.summary().filter { it.src == Core.AD_SDK }.takeIf { it.isNotEmpty() }?.joinToString("\n") { "${it.label} (${it.pkg}): ${it.n} kejadian iklan SDK" }
+            "SDK" -> if (SdkScan.at(this) > 0L) SdkScan.load(this).takeIf { it.isNotEmpty() }?.joinToString("\n") { "${it.label} (${it.pkg}): ${it.sdks.joinToString(", ")}" } else null
+            "LOG" -> db.recent(60, if (logAll) null else Core.AD_SDK).takeIf { it.isNotEmpty() }?.joinToString("\n") { "${fmt.format(Date(it.ts))} ${it.src} ${it.label} (${it.pkg}): ${it.detail}" }
+            "STATUS" -> audit?.let { "Aksesibilitas aktif=${a11yOn()}, akses penggunaan=${usageOn()}, service berjalan=${AdAccessibilityService.alive}\nAudit aplikasi mencurigakan: ${it.size}\nKejadian tersimpan: ${db.summary().sumOf { row -> row.n }}" }
+            "OPENWRT" -> lastOpenWrtData?.takeIf { it.isNotBlank() }
+            else -> null
+        }
+    }
+
+    /** Analisis konteks tab aktual via Hermes; data kosong tidak pernah dikirim. */
     private fun tabAiAnalisis() {
-        val list = if (lastAiContext == "WASPADA") waspada.orEmpty() else emptyList()
+        val contextData = aiContextData()
         root.addView(section("AI ANALISIS · HERMES"))
         root.addView(tv("KONTEKS · $lastAiContext", 10f, C_CYAN, true).apply {
             background = GradientDrawable().apply { setColor(0x2622D3EE); cornerRadius = dp(6).toFloat(); setStroke(dp(1), C_CYAN) }
             setPadding(dp(6), dp(3), dp(6), dp(3))
         })
-        val itemCount = when (lastAiContext) {
-            "WASPADA" -> "${waspada?.size ?: 0} aplikasi berisiko"
-            "TERSANGKA" -> "${AdDb.get(this).summary().filter { it.src == Core.AD_SDK }.map { it.pkg }.distinct().size} tersangka"
-            "SDK" -> "${SdkScan.load(this).size} app ber-SDK"
-            "LOG" -> "log iklan"
-            "STATUS" -> "ringkasan status"
-            "OPENWRT" -> "domain AdGuard"
-            else -> "ringkasan status"
-        }
-        root.addView(tv(itemCount, 10f, C_DIM, false))
-        if (lastAiContext != "WASPADA") {
-            root.addView(tv("Konteks sumber dicatat, tetapi Hermes saat ini menganalisis data aplikasi dari tab Waspada.", 10f, C_DIM, false))
-        }
-        if (waspada.isNullOrEmpty()) {
-            root.addView(card {
-                addView(tv("Fitur ini memerlukan data dari tab Waspada", 11f, C_AMBER, true))
-                addView(tv("Pindai aplikasi berisiko terlebih dahulu. Data dari tab lain tidak dikirim sebagai data Waspada.", 10f, C_DIM, false))
-            })
-        }
+        root.addView(tv(if (contextData == null) "Data sumber belum tersedia" else "Data sumber tersedia (${contextData.length} karakter)", 10f, if (contextData == null) C_AMBER else C_DIM, false))
+        if (contextData == null) root.addView(card {
+            addView(tv("Belum ada data untuk dianalisis dari tab $lastAiContext", 11f, C_AMBER, true))
+            addView(tv("Jalankan/pastikan pemindaian atau ambil data pada tab sumber terlebih dahulu.", 10f, C_DIM, false))
+        })
+        val list = waspada.orEmpty()
         if (!Hermes.isConfigured(this) || showHermesSetup) {
             root.addView(card {
                 addView(tv("HERMES · ANALISIS AI", 12f, C_CYAN, true))
@@ -811,12 +820,17 @@ class MainActivity : Activity() {
         }
         root.addView(btn(if (hermesBusy) "Hermes sedang menganalisis…" else "Jalankan Analisis") {
             if (hermesBusy) return@btn
-            if (list.isEmpty()) { toast("Pindai aplikasi dulu — belum ada yang perlu dianalisis"); return@btn }
+            val data = aiContextData()
+            if (data.isNullOrBlank()) { toast("Data dari tab $lastAiContext belum tersedia"); return@btn }
+            val context = lastAiContext
             hermesBusy = true; hermesResult = null; hermesError = null
             refresh(true)
             Thread {
                 val now = System.currentTimeMillis()
-                val result = try { Hermes.analisis(this, list, now) to null } catch (e: Exception) { null to (e.message ?: "Gagal menghubungi Hermes") }
+                val result = try {
+                    (if (context == "WASPADA") Hermes.analisis(this, list, now)
+                    else Hermes.analisisContext(this, context, data)) to null
+                } catch (e: Exception) { null to (e.message ?: "Gagal menghubungi Hermes") }
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     hermesBusy = false; hermesResult = result.first; hermesError = result.second
