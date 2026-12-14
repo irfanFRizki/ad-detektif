@@ -105,4 +105,24 @@ class AdDb private constructor(ctx: Context) : SQLiteOpenHelper(ctx.applicationC
     fun clear() {
         writableDatabase.execSQL("DELETE FROM ev")
     }
+
+    /** Hapus semua kejadian milik satu paket (untuk aksi cepat di kartu tersangka). */
+    @Synchronized
+    fun deletePkg(pkg: String): Int =
+        writableDatabase.delete("ev", "pkg=?", arrayOf(pkg))
+
+    /** Semua kejadian AD_SDK sejak [sinceMs] — dipakai heatmap & statistik. */
+    @Synchronized
+    fun since(sinceMs: Long, onlySrc: String? = null): List<Ev> {
+        val out = ArrayList<Ev>()
+        val sql = if (onlySrc != null)
+            "SELECT $COLS FROM ev WHERE ts>=? AND src=? ORDER BY ts ASC"
+        else
+            "SELECT $COLS FROM ev WHERE ts>=? ORDER BY ts ASC"
+        val args = if (onlySrc != null) arrayOf(sinceMs.toString(), onlySrc) else arrayOf(sinceMs.toString())
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) out.add(ev(c))
+        }
+        return out
+    }
 }
