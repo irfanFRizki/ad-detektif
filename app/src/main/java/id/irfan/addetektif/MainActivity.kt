@@ -65,6 +65,10 @@ class MainActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private var waspadaScanning = false
+    private var hermesBusy = false
+    private var hermesResult: String? = null
+    private var hermesError: String? = null
+    private var showHermesSetup = false
     private var cloneFlags: List<CloneScan.Flag>? = null
     private var cloneScanning = false
     private lateinit var sv: ScrollView
@@ -718,6 +722,7 @@ class MainActivity : Activity() {
             }
         })
         if (waspadaScanning) root.addView(tv("Memindai izin dan akses khusus…", 11f, C_CYAN, false))
+        hermesPanel()
 
         val list = waspada
         if (list == null) {
@@ -737,6 +742,57 @@ class MainActivity : Activity() {
                 reasons.forEach { addView(tv("• $it", 10f, C_DIM, false)) }
                 setOnClickListener { openAppInfo(app.pkg) }
                 setOnLongClickListener { uninstallPkg(app.pkg); true }
+            })
+        }
+    }
+
+    /** Analisis aplikasi berisiko dengan Hermes (router). Key diinput pengguna, disimpan terenkripsi. */
+    private fun hermesPanel() {
+        val list = waspada.orEmpty()
+        if (!Hermes.isConfigured(this) || showHermesSetup) {
+            root.addView(card {
+                addView(tv("HERMES · ANALISIS AI", 12f, C_CYAN, true))
+                addView(tv("Isi alamat Hermes di router dan API key. Key tersimpan terenkripsi di HP ini.", 10f, C_DIM, false))
+                val url = EditText(this@MainActivity).apply { hint = "URL Hermes"; setText(Hermes.baseUrl(this@MainActivity)); setSingleLine(true); setTextColor(C_TEXT); setHintTextColor(C_DIM) }
+                val key = EditText(this@MainActivity).apply { hint = "API key Hermes"; inputType = 129; setSingleLine(true); setTextColor(C_TEXT); setHintTextColor(C_DIM) }
+                addView(url); addView(key)
+                addView(btn("Simpan") {
+                    try {
+                        Hermes.save(this@MainActivity, url.text.toString(), key.text.toString())
+                        showHermesSetup = false
+                        toast("Tersimpan")
+                        refresh(true)
+                    } catch (e: Exception) { toast(e.message ?: "Gagal menyimpan") }
+                })
+            })
+            if (!Hermes.isConfigured(this)) return
+        }
+        root.addView(btn(if (hermesBusy) "Hermes sedang menganalisis…" else "Analisis dengan Hermes") {
+            if (hermesBusy) return@btn
+            if (list.isEmpty()) { toast("Pindai aplikasi dulu — belum ada yang perlu dianalisis"); return@btn }
+            hermesBusy = true; hermesResult = null; hermesError = null
+            refresh(true)
+            Thread {
+                val now = System.currentTimeMillis()
+                val result = try { Hermes.analisis(this, list, now) to null } catch (e: Exception) { null to (e.message ?: "Gagal menghubungi Hermes") }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    hermesBusy = false; hermesResult = result.first; hermesError = result.second
+                    refresh(true)
+                }
+            }.start()
+        })
+        root.addView(tv("Ubah alamat / API key Hermes", 10f, C_DIM, false).apply {
+            setPadding(0, dp(4), 0, dp(4))
+            setOnClickListener { showHermesSetup = true; refresh(true) }
+        })
+        if (hermesBusy) root.addView(tv("Mengirim ${minOf(list.size, 25)} aplikasi ke Hermes…", 11f, C_CYAN, false))
+        hermesError?.let { root.addView(tv(it, 11f, C_RED, false)) }
+        hermesResult?.let { r ->
+            root.addView(card {
+                addView(tv("HASIL HERMES", 12f, C_GREEN, true))
+                addView(tv(r, 11f, C_TEXT, false).apply { setTextIsSelectable(true) })
+                addView(tv("Saran AI sebagai bahan pertimbangan, bukan bukti. Periksa sebelum mencopot.", 9f, C_DIM, false))
             })
         }
     }

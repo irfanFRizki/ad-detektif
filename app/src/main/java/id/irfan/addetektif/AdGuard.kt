@@ -107,13 +107,13 @@ internal object AdGuard {
         return if (encrypt) bytes to cipher.iv else bytes to null
     }
 
-    private fun put(context: Context, name: String, value: String) {
+    internal fun put(context: Context, name: String, value: String) {
         val (bytes, iv) = crypt(value.toByteArray(), true)
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString(name, android.util.Base64.encodeToString(requireNotNull(iv) + bytes, android.util.Base64.NO_WRAP)).apply()
     }
 
-    private fun get(context: Context, name: String): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null)?.let {
+    internal fun get(context: Context, name: String): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null)?.let {
         val raw = android.util.Base64.decode(it, android.util.Base64.NO_WRAP)
         crypt(raw.copyOfRange(12, raw.size), false, raw.copyOfRange(0, 12)).first.toString(Charsets.UTF_8)
     }
