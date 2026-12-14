@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private var waspadaScanning = false
+    private var cloneFlags: List<CloneScan.Flag>? = null
+    private var cloneScanning = false
     private lateinit var sv: ScrollView
     private lateinit var root: LinearLayout
     private lateinit var tabBar: LinearLayout
@@ -215,7 +217,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays|$cloneScanning|${cloneFlags?.size}"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -673,15 +675,15 @@ class MainActivity : Activity() {
                 // ===== Kartu aksi cepat (fitur #3) =====
                 val acts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
                 acts.addView(
-                    toggleBtn("Cabut izin melayang") { revokeOverlay(r.pkg) },
+                    toggleBtn("Cabut izin melayang", false) { revokeOverlay(r.pkg) },
                     LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(3); topMargin = dp(6) }
                 )
                 acts.addView(
-                    toggleBtn("Hentikan paksa") { forceStop(r.pkg) },
+                    toggleBtn("Hentikan paksa", false) { forceStop(r.pkg) },
                     LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(3); marginEnd = dp(3); topMargin = dp(6) }
                 )
                 acts.addView(
-                    toggleBtn("Bersihkan log") {
+                    toggleBtn("Bersihkan log", false) {
                         db.deletePkg(r.pkg)
                         toast("Log ${r.label} dibersihkan")
                         refresh(true)
@@ -889,7 +891,8 @@ class MainActivity : Activity() {
             tv("Heuristik lokal: sumber pemasangan, flag debuggable, dan kemiripan nama paket. Hasil hanya indikasi — bukan bukti aplikasi palsu.", 10f, C_DIM, false)
                 .apply { setPadding(0, 0, 0, dp(6)) }
         )
-        root.addView(btn("Pindai kloning / sideload") { startCloneScan() })
+        root.addView(btn(if (cloneScanning) "Sedang memindai…" else "Pindai kloning / sideload") { startCloneScan() })
+        if (cloneScanning) root.addView(tv("Memeriksa aplikasi terpasang…", 11f, C_CYAN, false))
         val flags = cloneFlags
         if (flags != null) {
             if (flags.isEmpty()) {
@@ -904,6 +907,22 @@ class MainActivity : Activity() {
                         setOnClickListener { openAppInfo(f.pkg) }
                         setOnLongClickListener { uninstallPkg(f.pkg); true }
                     })
+                }
+            }
+        }
+    }
+
+    private fun startCloneScan() {
+        if (cloneScanning) return
+        cloneScanning = true
+        refresh(true)
+        scanExecutor.execute {
+            val found = try { CloneScan.run(this) } catch (_: Exception) { emptyList() }
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    cloneFlags = found
+                    cloneScanning = false
+                    refresh(true)
                 }
             }
         }
