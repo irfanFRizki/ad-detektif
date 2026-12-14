@@ -48,13 +48,30 @@ internal object Hermes {
         }
     }
 
+    internal fun buildContextPrompt(context: String, data: String): String = buildString {
+        appendLine("Kamu asisten keamanan Android. Analisis data berikut dari tab $context di Ad Detektif.")
+        appendLine("Data adalah indikator lokal, bukan bukti. Jangan menyimpulkan hal yang tidak didukung data.")
+        appendLine("Berikan temuan, risiko/keterbatasan, dan langkah pemeriksaan berikutnya secara ringkas.")
+        appendLine("Jawab dalam bahasa Indonesia, ringkas, tanpa basa-basi.")
+        appendLine()
+        append(data.take(12_000))
+    }
+
     internal fun parseReply(body: String): String {
         val choices = JSONObject(body).optJSONArray("choices") ?: JSONArray()
         return choices.optJSONObject(0)?.optJSONObject("message")?.optString("content").orEmpty().trim()
     }
 
     /** Blokir; panggil dari thread latar. Melempar Exception berpesan Indonesia jika gagal. */
-    fun analisis(ctx: Context, apps: List<SinyalApp>, now: Long): String {
+    fun analisis(ctx: Context, apps: List<SinyalApp>, now: Long): String =
+        analisisPrompt(ctx, buildPrompt(apps, now))
+
+    fun analisisContext(ctx: Context, context: String, data: String): String {
+        require(data.isNotBlank()) { "Data dari tab $context kosong" }
+        return analisisPrompt(ctx, buildContextPrompt(context, data))
+    }
+
+    private fun analisisPrompt(ctx: Context, prompt: String): String {
         val key = apiKey(ctx)
         if (key.isBlank()) throw IllegalStateException("API key Hermes belum diisi")
         val base = baseUrl(ctx)
@@ -62,7 +79,7 @@ internal object Hermes {
         val payload = JSONObject()
             .put("model", model)
             .put("temperature", 0.2)
-            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", buildPrompt(apps, now))))
+            .put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", prompt)))
         val c = URL("$base/chat/completions").openConnection() as HttpURLConnection
         try {
             c.connectTimeout = 8000; c.readTimeout = 120000; c.requestMethod = "POST"; c.doOutput = true
