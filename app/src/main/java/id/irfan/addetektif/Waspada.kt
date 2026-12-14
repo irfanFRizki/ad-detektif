@@ -43,6 +43,12 @@ object Waspada {
         .filter { it.matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")) }
         .toSet()
 
+    private val safePackagePrefixes = listOf("android", "com.android.", "com.google.")
+    private fun isPaketInti(pkg: String): Boolean = safePackagePrefixes.any { pkg == it || pkg.startsWith(it) }
+    private fun ditandatanganiPlatform(pm: PackageManager, pkg: String): Boolean = try {
+        pm.checkSignatures("android", pkg) == PackageManager.SIGNATURE_MATCH
+    } catch (_: Exception) { false }
+
     fun skor(s: SinyalApp, sekarang: Long): Pair<Int, List<String>> {
         var score = 0
         val reasons = mutableListOf<String>()
@@ -94,6 +100,8 @@ object Waspada {
         return pm.getInstalledApplications(PackageManager.GET_META_DATA).mapNotNull { app ->
             val pkg = app.packageName
             if (pkg == ctx.packageName || pkg == smsDefault) return@mapNotNull null
+            if (isPaketInti(pkg)) return@mapNotNull null
+            if (ditandatanganiPlatform(pm, pkg)) return@mapNotNull null
             val packageInfo = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS) } catch (_: Exception) { null }
             val permissions = packageInfo?.requestedPermissions.orEmpty().toSet()
             fun granted(permission: String) = pm.checkPermission(permission, pkg) == PackageManager.PERMISSION_GRANTED
