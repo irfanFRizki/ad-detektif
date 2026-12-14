@@ -83,6 +83,7 @@ class MainActivity : Activity() {
     private var scanning = false
     private var sig = ""
     private var tab = 0
+    private var lastAiContext = "WASPADA"
     private var shownTab = -1
     private var logAll = false
     private var audit: List<AuditApp>? = null
@@ -110,7 +111,7 @@ class MainActivity : Activity() {
         super.onCreate(b)
         window.statusBarColor = C_BG
         window.navigationBarColor = C_BG
-        tab = intent?.getIntExtra("tab", 5) ?: 5
+        tab = intent?.getIntExtra("tab", 6) ?: 6
         openWrtConnected = AdGuard.isConnected(this)
         connectedRouterUrl = AdGuard.saved(this, "base").orEmpty()
         showOpenWrtCredentials = !openWrtConnected
@@ -237,7 +238,8 @@ class MainActivity : Activity() {
             2 -> tabSdk(db)
             3 -> tabLog(db)
             4 -> tabWaspada()
-            else -> tabOpenWrt()
+            5 -> tabAiAnalisis()
+            6 -> tabOpenWrt()
         }
         sv.post { sv.scrollTo(0, y) }
     }
@@ -469,6 +471,7 @@ class MainActivity : Activity() {
                 .apply { setPadding(0, dp(6), 0, dp(2)) })
             for (it in items) root.addView(tv("· $it", 10f, C_TEXT, false).apply { setPadding(dp(6), 0, 0, 0) })
         }
+        aiButton("STATUS", "Analisis ringkasan pemantauan dengan Hermes")
     }
 
     // ===== TAB OPENWRT: MANUAL QUERY LOG CAPTURE =====
@@ -508,7 +511,10 @@ class MainActivity : Activity() {
         root.addView(tv("Pilih app, lalu mulai rekam dan gunakan app tersebut secara manual. Hentikan untuk membaca Query Log. Hasil berdasarkan klien+waktu; tidak membuktikan app sebagai penyebab DNS.", 10f, C_AMBER, false))
         root.addView(section("REKAM MANUAL"))
         val apps = AdGuard.installedApps(this)
-        if (apps.isEmpty()) return
+        if (apps.isEmpty()) {
+            aiButton("OPENWRT", "Analisis domain AdGuard dengan Hermes")
+            return
+        }
         val search = EditText(this).apply { hint = "Cari nama app atau package ID"; setSingleLine(true) }
         val spinner = Spinner(this)
         var filteredApps = apps
@@ -615,6 +621,7 @@ class MainActivity : Activity() {
             }
             override fun afterTextChanged(s: android.text.Editable?) = Unit
         })
+        aiButton("OPENWRT", "Analisis domain AdGuard dengan Hermes")
     }
 
     // ===== TAB 1: TERSANGKA =====
@@ -651,6 +658,7 @@ class MainActivity : Activity() {
                     false
                 )
             )
+            aiButton("TERSANGKA", "Analisis tersangka iklan SDK dengan Hermes")
             return
         }
 
@@ -702,6 +710,7 @@ class MainActivity : Activity() {
                 setOnLongClickListener { uninstallPkg(r.pkg); true }
             })
         }
+        aiButton("TERSANGKA", "Analisis tersangka iklan SDK dengan Hermes")
     }
 
     // ===== TAB WASPADA: APP BERISIKO =====
@@ -725,7 +734,6 @@ class MainActivity : Activity() {
             }
         })
         if (waspadaScanning) root.addView(tv("Memindai izin dan akses khusus…", 11f, C_CYAN, false))
-        hermesPanel()
 
         val list = waspada
         if (list == null) {
@@ -747,11 +755,42 @@ class MainActivity : Activity() {
                 setOnLongClickListener { uninstallPkg(app.pkg); true }
             })
         }
+        if (list.isNotEmpty()) aiButton("WASPADA", "Analisis 3 aplikasi berisiko dengan Hermes")
+    }
+
+    private fun navToAI(source: String) {
+        lastAiContext = source
+        tab = 5
+        refresh(true)
     }
 
     /** Analisis aplikasi berisiko dengan Hermes (router). Key diinput pengguna, disimpan terenkripsi. */
-    private fun hermesPanel() {
-        val list = waspada.orEmpty()
+    private fun tabAiAnalisis() {
+        val list = if (lastAiContext == "WASPADA") waspada.orEmpty() else emptyList()
+        root.addView(section("AI ANALISIS · HERMES"))
+        root.addView(tv("KONTEKS · $lastAiContext", 10f, C_CYAN, true).apply {
+            background = GradientDrawable().apply { setColor(0x2622D3EE); cornerRadius = dp(6).toFloat(); setStroke(dp(1), C_CYAN) }
+            setPadding(dp(6), dp(3), dp(6), dp(3))
+        })
+        val itemCount = when (lastAiContext) {
+            "WASPADA" -> "${waspada?.size ?: 0} aplikasi berisiko"
+            "TERSANGKA" -> "${AdDb.get(this).summary().filter { it.src == Core.AD_SDK }.map { it.pkg }.distinct().size} tersangka"
+            "SDK" -> "${SdkScan.load(this).size} app ber-SDK"
+            "LOG" -> "log iklan"
+            "STATUS" -> "ringkasan status"
+            "OPENWRT" -> "domain AdGuard"
+            else -> "ringkasan status"
+        }
+        root.addView(tv(itemCount, 10f, C_DIM, false))
+        if (lastAiContext != "WASPADA") {
+            root.addView(tv("Konteks sumber dicatat, tetapi Hermes saat ini menganalisis data aplikasi dari tab Waspada.", 10f, C_DIM, false))
+        }
+        if (waspada.isNullOrEmpty()) {
+            root.addView(card {
+                addView(tv("Fitur ini memerlukan data dari tab Waspada", 11f, C_AMBER, true))
+                addView(tv("Pindai aplikasi berisiko terlebih dahulu. Data dari tab lain tidak dikirim sebagai data Waspada.", 10f, C_DIM, false))
+            })
+        }
         if (!Hermes.isConfigured(this) || showHermesSetup) {
             root.addView(card {
                 addView(tv("HERMES · ANALISIS AI", 12f, C_CYAN, true))
@@ -770,7 +809,7 @@ class MainActivity : Activity() {
             })
             if (!Hermes.isConfigured(this)) return
         }
-        root.addView(btn(if (hermesBusy) "Hermes sedang menganalisis…" else "Analisis dengan Hermes") {
+        root.addView(btn(if (hermesBusy) "Hermes sedang menganalisis…" else "Jalankan Analisis") {
             if (hermesBusy) return@btn
             if (list.isEmpty()) { toast("Pindai aplikasi dulu — belum ada yang perlu dianalisis"); return@btn }
             hermesBusy = true; hermesResult = null; hermesError = null
@@ -790,7 +829,12 @@ class MainActivity : Activity() {
             setOnClickListener { showHermesSetup = true; refresh(true) }
         })
         if (hermesBusy) root.addView(tv("Mengirim ${minOf(list.size, 25)} aplikasi ke Hermes…", 11f, C_CYAN, false))
-        hermesError?.let { root.addView(tv(it, 11f, C_RED, false)) }
+        hermesError?.let { error ->
+            root.addView(card {
+                addView(tv("GAGAL · HERMES", 11f, C_RED, true))
+                addView(tv(error, 11f, C_TEXT, false))
+            })
+        }
         hermesResult?.let { r ->
             root.addView(card {
                 addView(tv("HASIL HERMES", 12f, C_GREEN, true))
@@ -914,6 +958,7 @@ class MainActivity : Activity() {
             },
             LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
         )
+        aiButton("LOG", "Analisis pola log iklan dengan Hermes")
     }
 
     // ===== TAB 2: SDK (pindai statis) =====
@@ -928,6 +973,7 @@ class MainActivity : Activity() {
         root.addView(section("APLIKASI BERISI SDK IKLAN (${list.size})"))
         if (at == 0L) {
             root.addView(tv("Belum pernah dipindai. Ketuk tombol di atas.", 12f, C_DIM, false))
+            aiButton("SDK", "Analisis aplikasi ber-SDK iklan dengan Hermes")
             return
         }
         root.addView(tv("Dipindai ${fmt.format(Date(at))}", 10f, C_DIM, false).apply { setPadding(0, 0, 0, dp(6)) })
@@ -969,6 +1015,7 @@ class MainActivity : Activity() {
                 }
             }
         }
+        aiButton("SDK", "Analisis aplikasi ber-SDK iklan dengan Hermes")
     }
 
     private fun startCloneScan() {
@@ -1047,9 +1094,27 @@ class MainActivity : Activity() {
     }
 
     // ---------- tab bar & helper UI ----------
+    private fun aiButton(tabName: String, description: String) {
+        root.addView(card {
+            background = GradientDrawable().apply {
+                setColor(C_CARD); cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), 0xFF22D3EE.toInt())
+            }
+            addView(tv("🤖 AI", 10f, C_CYAN, true).apply {
+                background = GradientDrawable().apply {
+                    setColor(0x2622D3EE); cornerRadius = dp(6).toFloat()
+                    setStroke(dp(1), C_CYAN)
+                }
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+            })
+            addView(tv(description, 10f, C_DIM, false).apply { setPadding(0, dp(4), 0, 0) })
+            addView(btn("Analisa dengan AI →") { navToAI(tabName) })
+        })
+    }
+
     private fun buildTabs() {
         tabBar.removeAllViews()
-        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG", "WASPADA", "OPENWRT")
+        val names = listOf("STATUS", "TERSANGKA", "SDK", "LOG", "WASPADA", "AI ANALISIS", "OPENWRT")
         names.forEachIndexed { i, nm ->
             val on = i == tab
             val b = Button(this).apply {
