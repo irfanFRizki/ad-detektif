@@ -39,6 +39,21 @@ class MainActivity : Activity() {
         private const val C_TEXT = 0xFFE6EDE8.toInt()
         private const val C_DIM = 0xFF7B8A80.toInt()
         private const val REQUEST_SAVE_REPORT = 47
+
+        // Changelog in-app (fitur #12): pembaruan per versi, ditampilkan di tab STATUS.
+        val CHANGELOG = listOf(
+            "0.6.0" to listOf(
+                "Baru: Bandingkan antar-scan — naik/turun iklan SDK & app ber-SDK antara dua scan terakhir",
+                "Baru: Kartu aksi cepat di TERSANGKA (cabut izin melayang, force-stop, bersihkan log)",
+                "Baru: Mode mBanking sekali ketuk — matikan Aksesibilitas + daftar aplikasi bank terdeteksi",
+                "Baru: Heatmap jam kemunculan iklan di tab LOG",
+                "Baru: Blokir domain AdGuard satu ketukan dari laporan Query Log",
+                "Baru: Deteksi kloning/sideloading (tab SDK) dan riwayat versi di STATUS"
+            ),
+            "0.5.0" to listOf(
+                "OPENWRT: laporan Markdown .md, kredensial terenkripsi Keystore, pencarian app"
+            )
+        )
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -62,6 +77,8 @@ class MainActivity : Activity() {
     private var showOpenWrtCredentials = true
     private var connectedRouterUrl = ""
     private var pendingMarkdownReport: String? = null
+    private var lastReportDomains: List<String> = emptyList()
+    private var heatmapDays = 3
     private val createdAt = System.currentTimeMillis()
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
     private val tick = object : Runnable {
@@ -185,7 +202,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -213,6 +230,7 @@ class MainActivity : Activity() {
         root.addView(card {
             when {
                 !a -> addView(tv("○ Pemantauan real-time MATI (aman untuk mBanking)", 12f, C_AMBER, true))
+                BankProfile.enabled(this@MainActivity) -> addView(tv("● Mode mBanking AKTIF — Aksesibilitas dimatikan", 12f, C_GREEN, true))
                 running -> {
                     val left = ((AdAccessibilityService.deadline - System.currentTimeMillis()) / 60000L).coerceAtLeast(0L)
                     addView(tv("● Memantau — mati otomatis ±$left menit lagi", 12f, C_GREEN, true))
@@ -248,6 +266,44 @@ class MainActivity : Activity() {
                 )
             }
         })
+
+        // ===== Mode mBanking (sekali ketuk) =====
+        root.addView(section("MODE MBANKING"))
+        root.addView(card {
+            val mbOn = BankProfile.enabled(this@MainActivity)
+            if (mbOn) {
+                addView(tv("● Mode mBanking AKTIF — pemantauan mati, aman membuka aplikasi bank.", 12f, C_GREEN, true))
+                addView(btn("Selesai mBanking — kembali ke pemantauan") {
+                    BankProfile.setEnabled(this@MainActivity, false)
+                    refresh(true)
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            } else {
+                addView(tv("Sekali ketuk: matikan Aksesibilitas sekarang juga agar aplikasi bank bisa dibuka tanpa risiko overlay/iklan muncul di atas sesi perbankan.", 10f, C_DIM, false))
+                addView(btn("Aktifkan mode mBanking (matikan Aksesibilitas)") {
+                    BankProfile.activate(this@MainActivity)
+                    toast("Mode mBanking aktif — pemantauan dimatikan")
+                    h.postDelayed({ refresh(true) }, 700)
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+            executor.execute {
+                val banks = try { BankProfile.detectBanks(this@MainActivity) } catch (_: Exception) { emptyList() }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed || tab != 0) return@runOnUiThread
+                    removeAllViews()
+                    addView(tv(if (mbOn) "● Mode mBanking AKTIF — pemantauan mati, aman membuka aplikasi bank." else "Mode mBanking: matikan Aksesibilitas sekali ketuk sebelum membuka mBanking.", 11f, if (mbOn) C_GREEN else C_AMBER, true))
+                    if (banks.isEmpty()) {
+                        addView(tv("Tidak ada aplikasi bank/e-wallet yang dikenali di perangkat ini.", 10f, C_DIM, false))
+                    } else {
+                        addView(tv("Aplikasi keuangan terdeteksi (ketuk = info app):", 10f, C_DIM, false).apply { setPadding(0, dp(6), 0, dp(2)) })
+                        for ((pkg, label) in banks) {
+                            addView(tv("• $label ($pkg)", 11f, C_CYAN, false).apply {
+                                setOnClickListener { openAppInfo(pkg) }
+                            })
+                        }
+                    }
+                }
+            }
+        }, LinearLayout.LayoutParams(-1, -2))
 
         root.addView(section("IZIN"))
         permRow("Aksesibilitas (deteksi real-time)", a) { open(Settings.ACTION_ACCESSIBILITY_SETTINGS) }
@@ -303,6 +359,74 @@ class MainActivity : Activity() {
                     setOnLongClickListener { uninstallPkg(x.pkg); true }
                 })
             }
+        }
+
+        // ===== Bandingkan antar-scan (fitur #2) =====
+        root.addView(section("BANDINGKAN ANTAR-SCAN"))
+        val pair = Compare.lastTwo(this)
+        if (pair == null) {
+            root.addView(
+                tv(
+                    "Belum ada dua scan untuk dibandingkan. Jalankan \"Scan riwayat iklan\" (atau pindai SDK) dua kali — misalnya sebelum dan sesudah memasang aplikasi baru — lalu hasil naik/turun akan muncul di sini.",
+                    10f, C_DIM, false
+                )
+            )
+        } else {
+            val (old, now) = pair
+            val labels = HashMap<String, String>()
+            for (s in AdDb.get(this).summary()) labels[s.pkg] = s.label
+            for ((pkg, lbl) in audit.orEmpty().map { it.pkg to it.label }) labels[pkg] = lbl
+            root.addView(tv("${fmt.format(Date(old.at))} → ${fmt.format(Date(now.at))}", 10f, C_DIM, false).apply { setPadding(0, 0, 0, dp(6)) })
+            val diff = Compare.adDiff(old, now)
+            if (diff.isEmpty()) {
+                root.addView(tv("Jumlah iklan SDK tidak berubah antar scan.", 11f, C_GREEN, false))
+            }
+            for (d in diff.take(10)) {
+                val delta = d.after - d.before
+                val name = labels[d.pkg] ?: d.pkg
+                root.addView(card {
+                    addView(tv(name, 13f, C_TEXT, true))
+                    addView(tv(d.pkg, 10f, C_DIM, false))
+                    addView(
+                        tv("iklan SDK: ${d.before} → ${d.after}  (${if (delta > 0) "+" else ""}$delta)", 12f,
+                            if (delta > 0) C_RED else C_GREEN, true)
+                    )
+                    setOnClickListener { openAppInfo(d.pkg) }
+                })
+            }
+            val added = Compare.sdkAdded(old, now)
+            val removed = Compare.sdkRemoved(old, now)
+            if (added.isNotEmpty() || removed.isNotEmpty()) {
+                root.addView(
+                    tv(
+                        "SDK statis: +${added.size} app baru ber-SDK iklan" +
+                            if (removed.isNotEmpty()) " · −${removed.size} tidak lagi terdeteksi" else "",
+                        11f, if (added.isNotEmpty()) C_AMBER else C_CYAN, false
+                    ).apply { setPadding(0, dp(4), 0, 0) }
+                )
+                for (p in added.take(6)) root.addView(tv("• baru: ${labels[p] ?: p} ($p)", 10f, C_AMBER, false))
+                for (p in removed.take(6)) root.addView(tv("• hilang: ${labels[p] ?: p} ($p)", 10f, C_DIM, false))
+            }
+            root.addView(
+                btn("Reset riwayat perbandingan") {
+                    Compare.clear(this)
+                    toast("Snapshot perbandingan dihapus")
+                    refresh(true)
+                },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }
+            )
+        }
+
+        // ===== Changelog / riwayat versi (fitur #12) =====
+        val ver = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
+        val seenVer = getSharedPreferences("mon", MODE_PRIVATE).getString("seenVer", "") ?: ""
+        if (seenVer != ver) getSharedPreferences("mon", MODE_PRIVATE).edit().putString("seenVer", ver).apply()
+        root.addView(section("RIWAYAT VERSI · v$ver"))
+        CHANGELOG.forEach { (v, items) ->
+            val isNew = v == ver && seenVer != v
+            root.addView(tv(if (isNew) "$v  (pembaruan terbaru)" else v, 12f, if (isNew) C_GREEN else C_CYAN, true)
+                .apply { setPadding(0, dp(6), 0, dp(2)) })
+            for (it in items) root.addView(tv("· $it", 10f, C_TEXT, false).apply { setPadding(dp(6), 0, 0, 0) })
         }
     }
 
@@ -498,9 +622,52 @@ class MainActivity : Activity() {
                     tv("skor ${r.score} · terakhir ${fmt.format(Date(r.last))}  — ketuk: info app, tahan: copot", 10f, C_DIM, false)
                         .apply { setPadding(0, dp(4), 0, 0) }
                 )
+                // ===== Kartu aksi cepat (fitur #3) =====
+                val acts = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                acts.addView(
+                    toggleBtn("Cabut izin melayang") { revokeOverlay(r.pkg) },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(3); topMargin = dp(6) }
+                )
+                acts.addView(
+                    toggleBtn("Hentikan paksa") { forceStop(r.pkg) },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(3); marginEnd = dp(3); topMargin = dp(6) }
+                )
+                acts.addView(
+                    toggleBtn("Bersihkan log") {
+                        db.deletePkg(r.pkg)
+                        toast("Log ${r.label} dibersihkan")
+                        refresh(true)
+                    },
+                    LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(3); topMargin = dp(6) }
+                )
+                addView(acts)
                 setOnClickListener { openAppInfo(r.pkg) }
                 setOnLongClickListener { uninstallPkg(r.pkg); true }
             })
+        }
+    }
+
+    /** Cabut izin "tampil di atas aplikasi lain" lewat layar pengaturan khusus izin itu. */
+    private fun revokeOverlay(pkg: String) {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pkg"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            toast("Matikan sakelar izin melayang, lalu kembali ke sini")
+        } catch (_: Exception) {
+            openAppInfo(pkg)
+        }
+    }
+
+    /** Force-stop: butuh "Izinkan setelan terbatas" (Android 13+); jika ditolak, arahkan ke Info Aplikasi. */
+    private fun forceStop(pkg: String) {
+        try {
+            (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).killBackgroundProcesses(pkg)
+            toast("Proses latar $pkg dihentikan (app masih bisa berjalan ulang sendiri)")
+        } catch (_: Exception) {
+            toast("Butuh izin — buka Info Aplikasi lalu pilih Paksa Berhenti")
+            openAppInfo(pkg)
         }
     }
 
@@ -527,6 +694,39 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(4) }
         )
         root.addView(toggle)
+
+        // ===== Heatmap waktu iklan (fitur #6) =====
+        root.addView(section("HEATMAP JAM IKLAN"))
+        val rangeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(4))
+        }
+        for ((d, t) in listOf(1 to "24 jam", 3 to "3 hari", 7 to "7 hari")) {
+            rangeRow.addView(
+                toggleBtn(t, heatmapDays == d) {
+                    heatmapDays = d
+                    refresh(true)
+                },
+                LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(2); marginEnd = dp(2) }
+            )
+        }
+        root.addView(rangeRow)
+        val heat = Heatmap.render(this, heatmapDays)
+        if (heat == null) {
+            root.addView(tv("Belum ada catatan iklan SDK pada rentang ini. Jalankan \"Scan riwayat iklan\" dulu.", 10f, C_DIM, false))
+        } else {
+            root.addView(card {
+                addView(tv("▁█ tinggi · ▁ rendah · tiap bar = 1 jam (00 → 23)", 9f, C_DIM, false))
+                addView(tv(heat.first, 15f, C_CYAN, true).apply { setPadding(0, dp(4), 0, dp(4)) })
+                addView(tv("00                                12                               23", 8f, C_DIM, false))
+                addView(
+                    tv(
+                        "Jam puncak: " + heat.second.joinToString(" · ") { p -> String.format(Locale.getDefault(), "%02d:00 (%d×)", p.hour, p.count) },
+                        11f, C_AMBER, true
+                    ).apply { setPadding(0, dp(4), 0, 0) }
+                )
+            })
+        }
 
         if (logAll) {
             root.addView(
@@ -589,6 +789,31 @@ class MainActivity : Activity() {
                 setOnClickListener { openAppInfo(x.pkg) }
                 setOnLongClickListener { uninstallPkg(x.pkg); true }
             })
+        }
+
+        // ===== Deteksi kloning / sideloading (fitur #8) =====
+        root.addView(section("KLONING & SIDELOAD"))
+        root.addView(
+            tv("Heuristik lokal: sumber pemasangan, flag debuggable, dan kemiripan nama paket. Hasil hanya indikasi — bukan bukti aplikasi palsu.", 10f, C_DIM, false)
+                .apply { setPadding(0, 0, 0, dp(6)) }
+        )
+        root.addView(btn("Pindai kloning / sideload") { startCloneScan() })
+        val flags = cloneFlags
+        if (flags != null) {
+            if (flags.isEmpty()) {
+                root.addView(tv("✓ Tidak ada kandidat klon/sideload dari heuristik.", 12f, C_GREEN, false))
+            } else {
+                root.addView(tv("${flags.size} kandidat:", 11f, C_AMBER, true).apply { setPadding(0, dp(6), 0, dp(4)) })
+                for (f in flags.take(40)) {
+                    root.addView(card {
+                        addView(tv(f.label, 13f, C_TEXT, true))
+                        addView(tv(f.pkg, 10f, C_DIM, false))
+                        addView(tv(f.reason, 11f, C_AMBER, false))
+                        setOnClickListener { openAppInfo(f.pkg) }
+                        setOnLongClickListener { uninstallPkg(f.pkg); true }
+                    })
+                }
+            }
         }
     }
 

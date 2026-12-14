@@ -14,6 +14,7 @@ import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 import java.security.KeyStore
+import java.util.Locale
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -202,4 +203,51 @@ internal object AdGuard {
         }
     }
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+
+    /**
+     * Blokir domain satu ketukan lewat API AdGuard Home (bukan LuCI): login sesi ->
+     * POST /control/add_url. Dipanggil hanya ketika pengguna menekan tombol blokir di
+     * laporan Query Log. Return null jika berhasil, atau pesan error yang bisa ditampilkan.
+     */
+    fun blockDomain(context: Context, domain: String): String? {
+        val base = get(context, "base") ?: return "Atur koneksi OpenWrt terlebih dahulu"
+        val clean = domain.trim().removePrefix("||").removeSuffix("^").lowercase(Locale.ROOT)
+        if (!Regex("^[a-z0-9_-]+(\\.[a-z0-9_-]+)+$").matches(clean)) return "Domain tidak valid: $domain"
+        return try {
+            val user = get(context, "user").orEmpty()
+            val pass = get(context, "pass").orEmpty()
+            // 1) Login ke AdGuard Home untuk mendapatkan cookie sesi sendiri.
+            val login = URL("$base/login").openConnection() as HttpURLConnection
+            login.requestMethod = "POST"
+            login.instanceFollowRedirects = false
+            login.connectTimeout = 8000; login.readTimeout = 10000
+            login.doOutput = true
+            login.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            login.outputStream.use { it.write("name=${enc(user)}&password=${enc(pass)}".toByteArray()) }
+            val loginOk = login.responseCode in 200..399
+            val cookies = login.headerFields.entries
+                .filter { it.key?.equals("Set-Cookie", ignoreCase = true) == true }
+                .flatMap { it.value.orEmpty() }
+                .map { it.substringBefore(';').trim() }
+                .filter { it.contains('=') }
+                .joinToString("; ")
+            login.disconnect()
+            if (!loginOk || cookies.isBlank()) return "Login AdGuard Home gagal — gunakan tombol \"Buka AdGuard\" dan blokir manual"
+            // 2) Tambahkan rule pemblokiran.
+            val post = URL("$base/control/add_url").openConnection() as HttpURLConnection
+            post.requestMethod = "POST"
+            post.connectTimeout = 8000; post.readTimeout = 10000
+            post.doOutput = true
+            post.setRequestProperty("Content-Type", "application/json")
+            post.setRequestProperty("Cookie", cookies)
+            post.outputStream.use {
+                it.write("""{"url":"https://adguard.local/ad-detektif-$clean.txt","data":["||$clean^"]}""".toByteArray())
+            }
+            val code = post.responseCode
+            post.disconnect()
+            if (code in 200..299) null else "AdGuard menolak (HTTP $code) — coba blokir manual"
+        } catch (e: Exception) {
+            "Gagal menghubungi AdGuard: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
 }
