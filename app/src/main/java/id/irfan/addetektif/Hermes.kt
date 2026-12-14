@@ -13,17 +13,20 @@ import java.net.URL
  */
 internal object Hermes {
     const val DEFAULT_BASE = "http://192.168.7.1:20128/v1"
+    const val DEFAULT_MODEL = "hermes-combo"
     private const val MAX_APPS = 25
 
     fun baseUrl(ctx: Context): String = AdGuard.get(ctx, "hermes_base")?.takeIf { it.isNotBlank() } ?: DEFAULT_BASE
+    fun model(ctx: Context): String = AdGuard.get(ctx, "hermes_model")?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
     fun apiKey(ctx: Context): String = AdGuard.get(ctx, "hermes_key").orEmpty()
     fun isConfigured(ctx: Context): Boolean = apiKey(ctx).isNotBlank()
 
-    fun save(ctx: Context, base: String, key: String) {
+    fun save(ctx: Context, base: String, key: String, model: String) {
         val normalized = normalizeBase(base)
         require(key.isNotBlank()) { "API key kosong" }
         AdGuard.put(ctx, "hermes_base", normalized)
         AdGuard.put(ctx, "hermes_key", key.trim())
+        AdGuard.put(ctx, "hermes_model", model.trim().ifBlank { DEFAULT_MODEL })
     }
 
     internal fun normalizeBase(input: String): String {
@@ -58,7 +61,7 @@ internal object Hermes {
         val key = apiKey(ctx)
         if (key.isBlank()) throw IllegalStateException("API key Hermes belum diisi")
         val base = baseUrl(ctx)
-        val model = pilihModel(base, key)
+        val model = model(ctx)
         val payload = JSONObject()
             .put("model", model)
             .put("temperature", 0.2)
@@ -71,6 +74,7 @@ internal object Hermes {
             c.outputStream.use { it.write(payload.toString().toByteArray()) }
             val code = c.responseCode
             if (code == 401 || code == 403) throw IllegalStateException("API key ditolak Hermes ($code)")
+            if (code == 404) throw IllegalStateException("Model \"$model\" tidak ditemukan di Hermes — periksa nama model")
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) throw IllegalStateException("Hermes membalas HTTP $code")
             return parseReply(text).ifBlank { throw IllegalStateException("Balasan Hermes kosong") }
@@ -80,14 +84,4 @@ internal object Hermes {
             throw IllegalStateException("Tidak bisa terhubung ke Hermes — pastikan HP satu WiFi dengan router")
         } finally { c.disconnect() }
     }
-
-    private fun pilihModel(base: String, key: String): String = try {
-        val c = URL("$base/models").openConnection() as HttpURLConnection
-        c.connectTimeout = 5000; c.readTimeout = 8000
-        c.setRequestProperty("Authorization", "Bearer $key")
-        try {
-            val data = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("data")
-            data?.optJSONObject(0)?.optString("id")?.takeIf { it.isNotBlank() } ?: "default"
-        } finally { c.disconnect() }
-    } catch (_: Exception) { "default" }
 }

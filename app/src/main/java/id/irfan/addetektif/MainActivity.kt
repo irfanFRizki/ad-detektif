@@ -758,10 +758,11 @@ class MainActivity : Activity() {
                 addView(tv("Isi alamat Hermes di router dan API key. Key tersimpan terenkripsi di HP ini.", 10f, C_DIM, false))
                 val url = EditText(this@MainActivity).apply { hint = "URL Hermes"; setText(Hermes.baseUrl(this@MainActivity)); setSingleLine(true); setTextColor(C_TEXT); setHintTextColor(C_DIM) }
                 val key = EditText(this@MainActivity).apply { hint = "API key Hermes"; inputType = 129; setSingleLine(true); setTextColor(C_TEXT); setHintTextColor(C_DIM) }
-                addView(url); addView(key)
+                val model = EditText(this@MainActivity).apply { hint = "Model (default hermes-combo)"; setText(Hermes.model(this@MainActivity)); setSingleLine(true); setTextColor(C_TEXT); setHintTextColor(C_DIM) }
+                addView(url); addView(key); addView(model)
                 addView(btn("Simpan") {
                     try {
-                        Hermes.save(this@MainActivity, url.text.toString(), key.text.toString())
+                        Hermes.save(this@MainActivity, url.text.toString(), key.text.toString(), model.text.toString())
                         showHermesSetup = false
                         toast("Tersimpan")
                         refresh(true)
