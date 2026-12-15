@@ -48,6 +48,9 @@ class MainActivity : Activity() {
 
         // Changelog in-app (fitur #12): pembaruan per versi, ditampilkan di tab STATUS.
         val CHANGELOG = listOf(
+            "0.8.1" to listOf(
+                "Perbaikan: iklan sistem Xiaomi tidak lagi berlabel \"AKTIF\" yang menyesatkan; kini \"Paket: terpasang\" + tombol \"Tandai: sudah kumatikan\" agar terlihat apakah komponen masih tampil setelah dimatikan"
+            ),
             "0.8.0" to listOf(
                 "Dihapus: analisis AI (Hermes)",
                 "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir, domain dicocokkan otomatis dengan Query Log AdGuard",
@@ -349,19 +352,42 @@ class MainActivity : Activity() {
             return
         }
         if (!Lapor.usageOn(this)) root.addView(tv("Akses Penggunaan mati, jadi jumlah tampil tidak diketahui.", 10f, C_AMBER, false))
+        val tanda = IklanSistem.tanda(this)
+        root.addView(card {
+            addView(tv("CARA MEMBACA HASIL", 10f, C_CYAN, true))
+            addView(tv("\"Paket terpasang\" BUKAN berarti iklannya masih jalan. Mencabut otorisasi msa tidak menghapus atau menonaktifkan app-nya, dan Android tidak mengizinkan Ad Detektif membaca status pencabutan itu. Ukuran yang bisa dipercaya: apakah komponen masih muncul di layar SETELAH kamu mematikannya.", 10f, C_TEXT, false))
+            addView(tv(
+                if (tanda > 0) "Ditandai sudah dimatikan: ${fmt.format(Date(tanda))}. Pakai HP seperti biasa beberapa hari, lalu periksa lagi."
+                else "Setelah mengikuti langkah di atas, ketuk tombol di bawah. Hitungan \"sejak ditandai\" baru mulai dari saat itu; angka 72 jam masih mencakup waktu sebelum kamu mematikannya.",
+                10f, C_DIM, false
+            ).apply { setPadding(0, dp(4), 0, 0) })
+            addView(btn(if (tanda > 0) "Tandai ulang: sudah kumatikan (mulai dari sekarang)" else "Tandai: sudah kumatikan") {
+                IklanSistem.tandai(this@MainActivity)
+                sistem = null
+                toast("Ditandai. Periksa lagi nanti untuk melihat hasilnya")
+                refresh(true)
+            })
+            if (tanda > 0) addView(btn("Hapus tanda") { IklanSistem.hapusTanda(this@MainActivity); sistem = null; refresh(true) })
+        })
         hasil.forEach { c ->
             root.addView(card {
                 addView(tv(c.label, 13f, C_TEXT, true))
                 addView(tv(c.pkg, 9f, C_DIM, false))
-                val status = (if (c.aktif) "AKTIF" else "NONAKTIF") +
-                    if (c.tampil72j > 0) " · tampil ${c.tampil72j}× di layar dalam 72 jam" else ""
-                addView(tv(status, 11f, if (c.aktif && (c.inti || c.tampil72j > 0)) C_AMBER else C_DIM, true))
+                addView(tv(if (c.terpasangAktif) "Paket: terpasang" else "Paket: dinonaktifkan", 10f, C_DIM, false))
+                val rentang = when {
+                    c.tampil72j == 0 -> "Tampil di layar (72 jam): 0×"
+                    else -> "Tampil di layar (72 jam): ${c.tampil72j}× · terakhir ${fmt.format(Date(c.terakhir))}"
+                }
+                addView(tv(rentang, 11f, if (c.tampil72j > 0) C_AMBER else C_DIM, true))
+                c.sejakTanda?.let { n ->
+                    addView(tv("Sejak ditandai: $n×" + if (n == 0) " (belum tampil lagi)" else " (MASIH tampil setelah dimatikan)", 11f, if (n == 0) C_GREEN else C_RED, true))
+                }
                 addView(tv(c.peran, 10f, C_DIM, false))
                 addView(tv("CARA MEMATIKAN: ${c.langkah}", 9f, C_TEXT, false).apply { setPadding(0, dp(4), 0, 0) })
                 setOnClickListener { openAppInfo(c.pkg) }
             })
         }
-        root.addView(tv("Ketuk kartu untuk membuka Info App. \"Tampil N×\" hanya menghitung saat komponen itu muncul di layar; iklan yang hanya berupa notifikasi tidak terhitung.", 9f, C_DIM, false))
+        root.addView(tv("Ketuk kartu untuk membuka Info App. \"Tampil N×\" hanya menghitung saat komponen itu muncul di layar. Layanan latar belakang seperti msa bisa aktif tanpa pernah tampil di layar, jadi 0× bukan bukti bersih; hasil lebih bermakna jika iklan sistem yang kamu lihat memang berupa layar/jendela.", 9f, C_DIM, false))
     }
 
     // ===== TAB 0: STATUS =====

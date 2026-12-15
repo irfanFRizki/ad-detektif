@@ -7,7 +7,8 @@ import android.os.Build
 
 data class KomponenSistem(
     val pkg: String, val label: String, val peran: String, val langkah: String,
-    val aktif: Boolean, val tampil72j: Int, val inti: Boolean
+    val terpasangAktif: Boolean, val tampil72j: Int, val inti: Boolean,
+    val terakhir: Long = 0L, val sejakTanda: Int? = null
 )
 
 /**
@@ -47,6 +48,13 @@ object IklanSistem {
             "Pengaturan → Aplikasi → GetApps → Notifikasi → matikan notifikasi promosi.")
     )
 
+    private fun sp(ctx: Context) = ctx.getSharedPreferences("iklansistem", Context.MODE_PRIVATE)
+
+    /** Waktu pengguna menandai "sudah kumatikan"; 0 jika belum. Hitungan "sejak ditandai" dimulai dari sini. */
+    fun tanda(ctx: Context): Long = sp(ctx).getLong("tanda", 0L)
+    fun tandai(ctx: Context) { sp(ctx).edit().putLong("tanda", System.currentTimeMillis()).apply() }
+    fun hapusTanda(ctx: Context) { sp(ctx).edit().remove("tanda").apply() }
+
     fun terpasang(ctx: Context, pkg: String): Boolean = try { ctx.packageManager.getApplicationInfo(pkg, 0); true } catch (_: Exception) { false }
 
     /** Tampilkan fitur ini hanya di HP Xiaomi/Redmi/POCO atau jika ada komponennya. */
@@ -61,6 +69,9 @@ object IklanSistem {
     /** Blokir; panggil dari thread latar. */
     fun periksa(ctx: Context): List<KomponenSistem> {
         val counts = HashMap<String, Int>()
+        val sejak = HashMap<String, Int>()
+        val last = HashMap<String, Long>()
+        val tanda = tanda(ctx)
         if (Lapor.usageOn(ctx)) {
             try {
                 val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
@@ -72,14 +83,18 @@ object IklanSistem {
                     ev.getNextEvent(e)
                     if (e.eventType != UsageEvents.Event.MOVE_TO_FOREGROUND) continue
                     val p = e.packageName ?: continue
-                    if (p in dikenal) counts[p] = (counts[p] ?: 0) + 1
+                    if (p !in dikenal) continue
+                    counts[p] = (counts[p] ?: 0) + 1
+                    last[p] = e.timeStamp
+                    if (tanda > 0 && e.timeStamp >= tanda) sejak[p] = (sejak[p] ?: 0) + 1
                 }
             } catch (_: Exception) {}
         }
         val pm = ctx.packageManager
         return urut(katalog.mapNotNull { d ->
             val ai = try { pm.getApplicationInfo(d.pkg, 0) } catch (_: Exception) { return@mapNotNull null }
-            KomponenSistem(d.pkg, Core.label(ctx, d.pkg), d.peran, d.langkah, ai.enabled, counts[d.pkg] ?: 0, d.inti)
+            KomponenSistem(d.pkg, Core.label(ctx, d.pkg), d.peran, d.langkah, ai.enabled, counts[d.pkg] ?: 0, d.inti,
+                last[d.pkg] ?: 0L, if (tanda > 0) (sejak[d.pkg] ?: 0) else null)
         })
     }
 }
