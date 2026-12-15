@@ -50,7 +50,7 @@ class MainActivity : Activity() {
         val CHANGELOG = listOf(
             "0.8.0" to listOf(
                 "Dihapus: analisis AI (Hermes)",
-                "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir"
+                "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir, domain dicocokkan otomatis dengan Query Log AdGuard"
             ),
             "0.6.0" to listOf(
                 "Baru: Bandingkan antar-scan — naik/turun iklan SDK & app ber-SDK antara dua scan terakhir",
@@ -277,7 +277,38 @@ class MainActivity : Activity() {
                             })
                             k.alasan.forEach { addView(tv("• $it", 10f, C_DIM, false)) }
                         }
-                        addView(tv("Cocokkan: di tab OPENWRT, lihat domain yang diakses sekitar jam ${fmt.format(Date(l.ts)).substringAfter(' ')} (±30 dtk). Skor hanya indikator; ketuk nama untuk membuka Info App.", 9f, C_DIM, false).apply { setPadding(0, dp(6), 0, 0) })
+                        addView(tv("Skor hanya indikator; ketuk nama untuk membuka Info App.", 9f, C_DIM, false).apply { setPadding(0, dp(6), 0, 0) })
+                    }
+                }
+                if (l.usageOk) {
+                    addView(tv("DOMAIN DI QUERY LOG · ±1 MENIT SEBELUM LAPORAN", 10f, C_CYAN, true).apply { setPadding(0, dp(10), 0, dp(2)) })
+                    if (l.dns.isEmpty()) {
+                        if (l.dnsNote.isNotBlank()) addView(tv(l.dnsNote, 10f, C_AMBER, false))
+                        addView(btn(if (laporBusy) "Mencocokkan…" else "Cocokkan Query Log") {
+                            if (laporBusy) return@btn
+                            laporBusy = true
+                            refresh(true)
+                            val appCtx = applicationContext
+                            Thread {
+                                try { Lapor.attachDns(appCtx, l.ts) } catch (_: Exception) {}
+                                runOnUiThread {
+                                    laporBusy = false
+                                    if (!isFinishing && !isDestroyed) refresh(true)
+                                }
+                            }.start()
+                        })
+                    } else {
+                        l.dns.take(10).forEach { d ->
+                            val color = when {
+                                d.iklan && !d.blocked -> C_RED
+                                d.iklan -> C_GREEN
+                                else -> C_DIM
+                            }
+                            val status = if (d.blocked) "DIBLOK" else "LOLOS"
+                            addView(tv("${if (d.iklan) "● " else "○ "}${d.host} ×${d.n} · $status", 10f, color, d.iklan))
+                        }
+                        if (l.dns.size > 10) addView(tv("+${l.dns.size - 10} domain lain", 9f, C_DIM, false))
+                        addView(tv("Merah = domain iklan yang LOLOS. Hanya korelasi IP klien dan waktu; tidak membuktikan app tertentu yang meminta domain itu.", 9f, C_DIM, false).apply { setPadding(0, dp(4), 0, 0) })
                     }
                 }
             })

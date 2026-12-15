@@ -13,7 +13,11 @@ import java.util.Locale
 
 internal data class Bukti(val skor: Int, val alasan: String)
 data class Kandidat(val pkg: String, val label: String, val skor: Int, val alasan: List<String>)
-data class Laporan(val ts: Long, val kandidat: List<Kandidat>, val usageOk: Boolean)
+data class DnsHit(val host: String, val blocked: Boolean, val n: Int, val iklan: Boolean)
+data class Laporan(
+    val ts: Long, val kandidat: List<Kandidat>, val usageOk: Boolean,
+    val dns: List<DnsHit> = emptyList(), val dnsNote: String = ""
+)
 
 /**
  * "Iklan muncul sekarang!" — satu ketukan saat iklan tampil. Membaca riwayat penggunaan 5 menit terakhir
@@ -43,6 +47,51 @@ object Lapor {
             .sortedByDescending { it.value.sumOf { b -> b.skor } }
             .take(top)
             .map { it.key to it.value.sortedByDescending { b -> b.skor } }
+
+    private val iklanKata = listOf(
+        "doubleclick", "googlesyndication", "googleadservices", "admob", "adservice", "applovin", "unityads", "unity3d",
+        "vungle", "ironsrc", "supersonic", "pangle", "byteoversea", "mintegral", "mbridge", "startapp", "inmobi",
+        "chartboost", "adcolony", "fyber", "smaato", "pubnative", "mopub"
+    )
+    private val iklanPola = Regex("(^|[.-])ads?[0-9]*[.-]")
+
+    internal fun domainIklan(host: String): Boolean {
+        val h = host.lowercase()
+        return iklanKata.any { h.contains(it) } || iklanPola.containsMatchIn(h)
+    }
+
+    /**
+     * Domain yang diakses HP ini pada ±1 menit sebelum laporan: [ts-65 dtk, ts+5 dtk].
+     * Hanya entri dari IP milik HP; domain dikelompokkan, iklan dan lolos diurutkan paling atas.
+     */
+    internal fun ringkasDns(entries: List<QueryEntry>, locals: Set<List<Byte>>, ts: Long): List<DnsHit> =
+        entries
+            .filter { ClientMatch.matches(it.client, locals) && QueryLogWindow.contains(it.time, ts - 60_000, ts) }
+            .mapNotNull { e ->
+                val host = e.host.ifBlank { e.ruleDomain }.lowercase()
+                if (host.isBlank()) null else host to AdGuard.isBlockedReason(e.reason)
+            }
+            .groupBy { it }
+            .map { (k, v) -> DnsHit(k.first, k.second, v.size, domainIklan(k.first)) }
+            .sortedWith(compareByDescending<DnsHit> { it.iklan }.thenBy { it.blocked }.thenByDescending { it.n })
+
+    /** Ambil Query Log AdGuard lewat router. Mengembalikan (hasil, catatan) — tidak pernah melempar. */
+    internal fun cocokkanDns(ctx: Context, ts: Long): Pair<List<DnsHit>, String> {
+        if (!AdGuard.isConnected(ctx)) return emptyList<DnsHit>() to "OpenWrt belum tersambung. Sambungkan di tab OPENWRT agar domain ikut dicocokkan."
+        return try {
+            val locals = ClientMatch.localAddresses()
+            val hits = ringkasDns(AdGuard.query(ctx, 1000, ""), locals, ts)
+            hits to if (hits.isEmpty()) "Tidak ada query dari HP ini pada ±1 menit sebelum laporan (Query Log hanya menyimpan entri terbaru, dan HP harus satu WiFi dengan router)." else ""
+        } catch (e: Exception) {
+            emptyList<DnsHit>() to (e.message ?: "Gagal membaca Query Log")
+        }
+    }
+
+    /** Cocokkan ulang laporan lama dengan Query Log (tombol di kartu). Blokir; panggil dari thread latar. */
+    fun attachDns(ctx: Context, ts: Long) {
+        val (hits, note) = cocokkanDns(ctx, ts)
+        write(ctx, load(ctx).map { if (it.ts == ts) it.copy(dns = hits, dnsNote = note) else it })
+    }
 
     /** Blokir; panggil dari thread latar. */
     fun capture(ctx: Context): Laporan {
@@ -94,7 +143,8 @@ object Lapor {
         val kandidat = rank(acc.mapValues { it.value.values.toList() }).map { (pkg, bukti) ->
             Kandidat(pkg, Core.label(ctx, pkg), bukti.sumOf { it.skor }, bukti.map { it.alasan })
         }
-        return save(ctx, Laporan(now, kandidat, true))
+        val (dns, note) = cocokkanDns(ctx, now)
+        return save(ctx, Laporan(now, kandidat, true, dns, note))
     }
 
     fun ringkas(l: Laporan?): String {
@@ -103,7 +153,11 @@ object Lapor {
         return when {
             !l.usageOk -> "Akses Penggunaan belum aktif — buka Ad Detektif untuk mengaktifkan"
             l.kandidat.isEmpty() -> "Dicatat $jam. Tidak ada kandidat dalam 5 menit terakhir"
-            else -> "Dicatat $jam. Tersangka: ${l.kandidat.first().label} (skor ${l.kandidat.first().skor})"
+            else -> {
+                val iklanLolos = l.dns.count { it.iklan && !it.blocked }
+                "Dicatat $jam. Tersangka: ${l.kandidat.first().label} (skor ${l.kandidat.first().skor})" +
+                    if (iklanLolos > 0) ". Domain iklan lolos: $iklanLolos" else ""
+            }
         }
     }
 
@@ -113,17 +167,25 @@ object Lapor {
     fun at(ctx: Context): Long = sp(ctx).getLong("at", 0L)
 
     private fun save(ctx: Context, l: Laporan): Laporan {
-        val all = listOf(l) + load(ctx)
+        write(ctx, listOf(l) + load(ctx))
+        return l
+    }
+
+    private fun write(ctx: Context, all: List<Laporan>) {
         val arr = JSONArray()
         all.take(MAX_KEPT).forEach { r ->
-            arr.put(JSONObject().put("ts", r.ts).put("ok", r.usageOk).put("k", JSONArray().apply {
-                r.kandidat.forEach { k ->
-                    put(JSONObject().put("p", k.pkg).put("l", k.label).put("s", k.skor).put("a", JSONArray(k.alasan)))
-                }
-            }))
+            arr.put(JSONObject().put("ts", r.ts).put("ok", r.usageOk).put("dn", r.dnsNote)
+                .put("k", JSONArray().apply {
+                    r.kandidat.forEach { k ->
+                        put(JSONObject().put("p", k.pkg).put("l", k.label).put("s", k.skor).put("a", JSONArray(k.alasan)))
+                    }
+                })
+                .put("d", JSONArray().apply {
+                    r.dns.forEach { d -> put(JSONObject().put("h", d.host).put("b", d.blocked).put("n", d.n).put("i", d.iklan)) }
+                }))
         }
-        sp(ctx).edit().putString("data", arr.toString()).putLong("at", l.ts).apply()
-        return l
+        // "at" ikut berubah agar UI menyegarkan diri setelah pencocokan ulang
+        sp(ctx).edit().putString("data", arr.toString()).putLong("at", System.currentTimeMillis()).apply()
     }
 
     fun load(ctx: Context): List<Laporan> = try {
@@ -135,7 +197,14 @@ object Lapor {
                 val k = ks.getJSONObject(j)
                 val a = k.getJSONArray("a")
                 Kandidat(k.getString("p"), k.getString("l"), k.getInt("s"), (0 until a.length()).map { a.getString(it) })
-            }, o.optBoolean("ok", true))
+            }, o.optBoolean("ok", true),
+                o.optJSONArray("d")?.let { d ->
+                    (0 until d.length()).map { j ->
+                        val h = d.getJSONObject(j)
+                        DnsHit(h.getString("h"), h.getBoolean("b"), h.getInt("n"), h.getBoolean("i"))
+                    }
+                }.orEmpty(),
+                o.optString("dn", ""))
         }
     } catch (_: Exception) { emptyList() }
 
