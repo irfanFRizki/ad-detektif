@@ -48,6 +48,10 @@ class MainActivity : Activity() {
 
         // Changelog in-app (fitur #12): pembaruan per versi, ditampilkan di tab STATUS.
         val CHANGELOG = listOf(
+            "0.8.0" to listOf(
+                "Dihapus: analisis AI (Hermes)",
+                "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir"
+            ),
             "0.6.0" to listOf(
                 "Baru: Bandingkan antar-scan — naik/turun iklan SDK & app ber-SDK antara dua scan terakhir",
                 "Baru: Kartu aksi cepat di TERSANGKA (cabut izin melayang, force-stop, bersihkan log)",
@@ -65,6 +69,7 @@ class MainActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private var waspadaScanning = false
+    private var laporBusy = false
     private var cloneFlags: List<CloneScan.Flag>? = null
     private var cloneScanning = false
     private lateinit var sv: ScrollView
@@ -218,7 +223,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays|$cloneScanning|${cloneFlags?.size}"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays|$cloneScanning|${cloneFlags?.size}|$laporBusy|${Lapor.at(this)}"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -234,6 +239,49 @@ class MainActivity : Activity() {
             5 -> tabOpenWrt()
         }
         sv.post { sv.scrollTo(0, y) }
+    }
+
+    // ===== LAPOR IKLAN: satu ketukan saat iklan muncul =====
+    private fun tabLapor() {
+        root.addView(section("LAPOR IKLAN"))
+        root.addView(card {
+            addView(tv("Iklan baru muncul? Ketuk tombol di bawah. Ad Detektif membaca riwayat 5 menit terakhir lalu menunjuk tersangka — tanpa layanan latar belakang, aman untuk mBanking.", 10f, C_DIM, false))
+            addView(btn(if (laporBusy) "Menganalisis…" else "Iklan muncul sekarang!") {
+                if (laporBusy) return@btn
+                if (!usageOn()) { toast("Aktifkan Akses Penggunaan dulu"); return@btn }
+                laporBusy = true
+                refresh(true)
+                val appCtx = applicationContext
+                Thread {
+                    try { Lapor.capture(appCtx) } catch (_: Exception) {}
+                    runOnUiThread {
+                        laporBusy = false
+                        if (!isFinishing && !isDestroyed) refresh(true)
+                    }
+                }.start()
+            })
+            addView(tv("Lebih cepat: tambahkan ubin “Iklan muncul!” ke panel Quick Settings (tarik panel dari atas → ikon pensil). Cukup ketuk ubin saat iklan tampil.", 10f, C_DIM, false).apply { setPadding(0, dp(6), 0, 0) })
+        })
+        Lapor.load(this).take(3).forEach { l ->
+            root.addView(card {
+                addView(tv("LAPORAN · ${fmt.format(Date(l.ts))}", 11f, C_CYAN, true))
+                when {
+                    !l.usageOk -> addView(tv("Akses Penggunaan mati saat laporan dibuat, jadi tidak ada data.", 10f, C_RED, false))
+                    l.kandidat.isEmpty() -> addView(tv("Tidak ada kandidat dalam 5 menit terakhir. Iklan mungkin datang dari jendela melayang/layanan yang tidak meninggalkan jejak aktivitas.", 10f, C_AMBER, false))
+                    else -> {
+                        l.kandidat.forEachIndexed { i, k ->
+                            val color = if (i == 0 && k.skor >= 100) C_RED else if (k.skor >= 50) C_AMBER else C_TEXT
+                            addView(tv("${i + 1}. ${k.label} · skor ${k.skor}", 12f, color, true).apply {
+                                setPadding(0, dp(6), 0, 0)
+                                setOnClickListener { openAppInfo(k.pkg) }
+                            })
+                            k.alasan.forEach { addView(tv("• $it", 10f, C_DIM, false)) }
+                        }
+                        addView(tv("Cocokkan: di tab OPENWRT, lihat domain yang diakses sekitar jam ${fmt.format(Date(l.ts)).substringAfter(' ')} (±30 dtk). Skor hanya indikator; ketuk nama untuk membuka Info App.", 9f, C_DIM, false).apply { setPadding(0, dp(6), 0, 0) })
+                    }
+                }
+            })
+        }
     }
 
     // ===== TAB 0: STATUS =====
@@ -261,6 +309,8 @@ class MainActivity : Activity() {
             tv("Pelacak iklan yang muncul tanpa dibuka", 12f, C_DIM, false)
                 .apply { setPadding(0, 0, 0, dp(14)) }
         )
+
+        tabLapor()
 
         root.addView(card {
             when {
