@@ -50,7 +50,8 @@ class MainActivity : Activity() {
         val CHANGELOG = listOf(
             "0.8.0" to listOf(
                 "Dihapus: analisis AI (Hermes)",
-                "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir, domain dicocokkan otomatis dengan Query Log AdGuard"
+                "Baru: Lapor iklan satu ketukan (tombol di STATUS + ubin Quick Settings) — tersangka dari riwayat 5 menit terakhir, domain dicocokkan otomatis dengan Query Log AdGuard",
+                "Baru: Pemeriksa iklan sistem Xiaomi/HyperOS (MSA dan app bawaan) beserta langkah mematikannya"
             ),
             "0.6.0" to listOf(
                 "Baru: Bandingkan antar-scan — naik/turun iklan SDK & app ber-SDK antara dua scan terakhir",
@@ -70,6 +71,9 @@ class MainActivity : Activity() {
     private val scanExecutor = Executors.newSingleThreadExecutor()
     private var waspadaScanning = false
     private var laporBusy = false
+    private var sistem: List<KomponenSistem>? = null
+    private var sistemBusy = false
+    private val sistemRelevan by lazy { IklanSistem.relevan(this) }
     private var cloneFlags: List<CloneScan.Flag>? = null
     private var cloneScanning = false
     private lateinit var sv: ScrollView
@@ -223,7 +227,7 @@ class MainActivity : Activity() {
         val running = AdAccessibilityService.alive
         val beat = AdAccessibilityService.lastBeat
         val grace = System.currentTimeMillis() - createdAt < 5000
-        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays|$cloneScanning|${cloneFlags?.size}|$laporBusy|${Lapor.at(this)}"
+        val s = "$tab|$logAll|${db.maxId()}|$a$u|$running$grace|$beat|${audit?.size}|${SdkScan.at(this)}|${AdAccessibilityService.durMin(this)}|${AdAccessibilityService.deadline / 30000}|$recordingSince|${Compare.count(this)}|${BankProfile.enabled(this)}|$heatmapDays|$cloneScanning|${cloneFlags?.size}|$laporBusy|${Lapor.at(this)}|$sistemBusy|${sistem?.size}"
         if (!force && s == sig) return
         sig = s
         val y = if (shownTab == tab) sv.scrollY else 0
@@ -315,6 +319,51 @@ class MainActivity : Activity() {
         }
     }
 
+    // ===== IKLAN SISTEM XIAOMI (MSA & app bawaan) =====
+    private fun tabIklanSistem() {
+        root.addView(section("IKLAN SISTEM XIAOMI · MSA & APP BAWAAN"))
+        root.addView(card {
+            addView(tv("Di HP Xiaomi/HyperOS, iklan sering datang dari komponen sistem (MSA dan app bawaan), bukan dari aplikasi yang kamu pasang, jadi tidak muncul di tab SDK.", 10f, C_DIM, false))
+            addView(tv("LANGKAH UTAMA", 10f, C_CYAN, true).apply { setPadding(0, dp(8), 0, dp(2)) })
+            addView(tv("1. Pengaturan → Sidik jari, data wajah & kunci layar (atau Kata sandi & keamanan) → Otorisasi & pencabutan → matikan \"msa\" → Cabut. Perlu internet; ulangi jika gagal.", 10f, C_TEXT, false))
+            addView(tv("2. Pengaturan → Privasi → Layanan iklan → matikan rekomendasi iklan personal. Ini hanya mengurangi personalisasi; jumlah iklan di app bawaan tidak berkurang.", 10f, C_TEXT, false))
+            addView(tv("Hanya iklan sistem Xiaomi yang terpengaruh; iklan dari aplikasi pihak ketiga tidak. Jalur menu bisa berbeda per versi dan wilayah.", 9f, C_DIM, false).apply { setPadding(0, dp(4), 0, 0) })
+            addView(btn(if (sistemBusy) "Memeriksa…" else "Periksa komponen iklan sistem") {
+                if (sistemBusy) return@btn
+                sistemBusy = true
+                refresh(true)
+                val appCtx = applicationContext
+                Thread {
+                    val hasil = try { IklanSistem.periksa(appCtx) } catch (_: Exception) { emptyList() }
+                    runOnUiThread {
+                        sistemBusy = false
+                        sistem = hasil
+                        if (!isFinishing && !isDestroyed) refresh(true)
+                    }
+                }.start()
+            })
+        })
+        val hasil = sistem ?: return
+        if (hasil.isEmpty()) {
+            root.addView(card { addView(tv("Tidak ada komponen iklan sistem Xiaomi yang dikenal di HP ini.", 11f, C_GREEN, false)) })
+            return
+        }
+        if (!Lapor.usageOn(this)) root.addView(tv("Akses Penggunaan mati, jadi jumlah tampil tidak diketahui.", 10f, C_AMBER, false))
+        hasil.forEach { c ->
+            root.addView(card {
+                addView(tv(c.label, 13f, C_TEXT, true))
+                addView(tv(c.pkg, 9f, C_DIM, false))
+                val status = (if (c.aktif) "AKTIF" else "NONAKTIF") +
+                    if (c.tampil72j > 0) " · tampil ${c.tampil72j}× di layar dalam 72 jam" else ""
+                addView(tv(status, 11f, if (c.aktif && (c.inti || c.tampil72j > 0)) C_AMBER else C_DIM, true))
+                addView(tv(c.peran, 10f, C_DIM, false))
+                addView(tv("CARA MEMATIKAN: ${c.langkah}", 9f, C_TEXT, false).apply { setPadding(0, dp(4), 0, 0) })
+                setOnClickListener { openAppInfo(c.pkg) }
+            })
+        }
+        root.addView(tv("Ketuk kartu untuk membuka Info App. \"Tampil N×\" hanya menghitung saat komponen itu muncul di layar; iklan yang hanya berupa notifikasi tidak terhitung.", 9f, C_DIM, false))
+    }
+
     // ===== TAB 0: STATUS =====
     private fun tabStatus(a: Boolean, u: Boolean, running: Boolean, beat: Long, grace: Boolean) {
         val brand = LinearLayout(this).apply {
@@ -342,6 +391,7 @@ class MainActivity : Activity() {
         )
 
         tabLapor()
+        if (sistemRelevan) tabIklanSistem()
 
         root.addView(card {
             when {
