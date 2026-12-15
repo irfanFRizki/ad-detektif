@@ -113,6 +113,12 @@ internal object AdGuard {
             .putString(name, android.util.Base64.encodeToString(requireNotNull(iv) + bytes, android.util.Base64.NO_WRAP)).apply()
     }
 
+    internal fun forget(context: Context, vararg names: String) {
+        val e = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        names.forEach { e.remove(it) }
+        e.apply()
+    }
+
     internal fun get(context: Context, name: String): String? = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(name, null)?.let {
         val raw = android.util.Base64.decode(it, android.util.Base64.NO_WRAP)
         crypt(raw.copyOfRange(12, raw.size), false, raw.copyOfRange(0, 12)).first.toString(Charsets.UTF_8)
